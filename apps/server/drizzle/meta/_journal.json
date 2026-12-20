@@ -15,6 +15,13 @@
       "when": 1797805060240,
       "tag": "0001_row_level_security",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797805999165,
+      "tag": "0002_protocol_message_types",
+      "breakpoints": true
     }
   ]
 }

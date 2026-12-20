@@ -62,7 +62,8 @@ export interface Task {
 export interface TaskMessage {
   id: string;
   n: number;
-  type: 'chat' | 'plan' | 'review' | 'handoff' | 'system' | 'cycle' | 'block';
+  // Protocol message types (@hyperwindmill/caretaker-protocol) plus the board's 'handoff'.
+  type: 'chat' | 'heartbeat' | 'heartbeat_live' | 'system' | 'block' | 'tool_call' | 'yield' | 'review' | 'plan' | 'cycle' | 'handoff';
   authorKind: 'user' | 'agent' | 'executor' | 'system';
   authorLabel: string | null;
   content: string;

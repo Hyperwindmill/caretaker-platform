@@ -26,14 +26,14 @@ import {
 } from 'drizzle-orm/pg-core';
 import {
   TASK_MESSAGE_TYPES,
-  TASK_STATUSES,
+  TASK_STATUS_VALUES,
   type ChecklistItem,
 } from '../protocol/index.js';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () => timestamp('updated_at', { withTimezone: true }).notNull().defaultNow();
 
-export const taskStatus = pgEnum('task_status', TASK_STATUSES);
+export const taskStatus = pgEnum('task_status', TASK_STATUS_VALUES);
 export const taskMessageType = pgEnum('task_message_type', TASK_MESSAGE_TYPES);
 export const memberRole = pgEnum('member_role', ['owner', 'member', 'viewer']);
 export const actorKind = pgEnum('actor_kind', ['user', 'agent', 'executor', 'system']);
