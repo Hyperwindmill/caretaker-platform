@@ -96,6 +96,7 @@ pnpm workspace, Node 26, TypeScript, ESM.
 
 ```bash
 pnpm install
+pnpm dev             # Postgres + Keycloak (docker-compose.dev.yml), server + web with hot reload
 pnpm test            # node:test via tsx; server tests on PGlite, no database needed
 pnpm typecheck
 pnpm build

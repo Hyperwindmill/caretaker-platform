@@ -8,15 +8,19 @@
     "node": ">=26"
   },
   "scripts": {
+    "dev": "pnpm dev:services && concurrently --kill-others-on-fail --names server,web --prefix-colors cyan,magenta \"pnpm dev:server\" \"pnpm dev:web\"",
+    "dev:services": "docker compose -f docker-compose.dev.yml up -d --wait",
+    "dev:down": "docker compose -f docker-compose.dev.yml stop",
+    "dev:server": "pnpm -F @caretaker-platform/server dev",
+    "dev:web": "pnpm -F @caretaker-platform/web dev",
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
-    "dev:server": "pnpm -F @caretaker-platform/server dev",
-    "dev:web": "pnpm -F @caretaker-platform/web dev",
     "changeset": "changeset",
     "version-packages": "changeset version && pnpm install --lockfile-only"
   },
   "devDependencies": {
-    "@changesets/cli": "3.2.0"
+    "@changesets/cli": "3.2.0",
+    "concurrently": "^10.1.0"
   }
 }
