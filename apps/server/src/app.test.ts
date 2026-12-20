@@ -2,7 +2,8 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp, SESSION_COOKIE } from './app.js';
 import type { Db } from './db/client.js';
-import { auditLog } from './db/schema.js';
+import { sql } from 'drizzle-orm';
+import { auditLog, taskMessages } from './db/schema.js';
 import { createTestDb } from './test/db.js';
 import { createFakeOidc } from './test/fake_oidc.js';
 
@@ -174,17 +175,35 @@ describe('tracker API', () => {
     assert.equal(r.json.task.status, 'active');
     assert.equal((await call('PUT', `/api/tasks/${key}/status`, { status: 'active' })).status, 200, 'no-op');
     assert.equal((await call('PUT', `/api/tasks/${key}/status`, { status: 'finished' })).status, 400);
+    const moves = async () =>
+      (await call('GET', `/api/tasks/${key}/messages`)).json.messages
+        .filter((m: any) => m.meta?.event === 'status')
+        .map((m: any) => [m.meta.before, m.meta.after, m.meta.client]);
+    assert.deepEqual(await moves(), [['draft', 'active', 'web']]);
+
+    // A quick correction rewrites the last move instead of adding one...
     const done = await call('PUT', `/api/tasks/${key}/status`, { status: 'done' });
     assert.equal(done.json.task.status, 'done');
-    const msgs = await call('GET', `/api/tasks/${key}/messages`);
-    const moves = msgs.json.messages.filter((m: any) => m.meta?.event === 'status');
-    assert.deepEqual(
-      moves.map((m: any) => [m.meta.before, m.meta.after, m.meta.client]),
-      [
-        ['draft', 'active', 'web'],
-        ['active', 'done', 'web'],
-      ],
-    );
+    assert.deepEqual(await moves(), [['draft', 'done', 'web']]);
+    // ...and going back to where it started leaves no trace.
+    await call('PUT', `/api/tasks/${key}/status`, { status: 'draft' });
+    assert.deepEqual(await moves(), []);
+
+    // A move older than the window stays as it was.
+    await call('PUT', `/api/tasks/${key}/status`, { status: 'active' });
+    await db
+      .update(taskMessages)
+      .set({ createdAt: new Date(Date.now() - 2 * 60_000) })
+      .where(sql`${taskMessages.meta}->>'event' = 'status'`);
+    await call('PUT', `/api/tasks/${key}/status`, { status: 'done' });
+    assert.deepEqual(await moves(), [
+      ['draft', 'active', 'web'],
+      ['active', 'done', 'web'],
+    ]);
+    // Anything said in between keeps both moves.
+    await call('POST', `/api/tasks/${key}/messages`, { content: 'Reopening: the changelog is missing.' });
+    await call('PUT', `/api/tasks/${key}/status`, { status: 'active' });
+    assert.equal((await moves()).length, 3);
     assert.equal((await call('PUT', '/api/tasks/nope-1/status', { status: 'done' })).status, 404);
   });
 

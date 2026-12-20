@@ -265,6 +265,47 @@ export async function updateTask(db: Db, actor: Actor, key: string, patch: TaskP
   return getTask(db, workspaceId, key);
 }
 
+/** Moves by the same person closer together than this are one entry on the timeline. */
+export const STATUS_MERGE_WINDOW_MS = 60_000;
+
+/**
+ * Writes a manual status move on the timeline. A quick correction is not
+ * news: when the timeline ends with this person's own move, made less than
+ * a minute ago, that entry is rewritten to go from where it started to the
+ * new status, and removed if the task is back where it started.
+ */
+async function recordStatusMove(tx: Tx, actor: Actor, task: Task, before: TaskStatus, after: TaskStatus) {
+  const [last] = await tx
+    .select()
+    .from(taskMessages)
+    .where(eq(taskMessages.taskId, task.id))
+    .orderBy(desc(taskMessages.n))
+    .limit(1);
+  const meta = (last?.meta ?? {}) as { event?: string; before?: TaskStatus; after?: TaskStatus };
+  const merge =
+    last &&
+    last.type === 'system' &&
+    meta.event === 'status' &&
+    last.authorKind === 'user' &&
+    last.authorUserId === actor.principal.userId &&
+    meta.after === before &&
+    Date.now() - last.createdAt.getTime() < STATUS_MERGE_WINDOW_MS;
+  if (merge && meta.before === after) {
+    await tx.delete(taskMessages).where(eq(taskMessages.id, last.id));
+    return;
+  }
+  const from = merge ? meta.before! : before;
+  const entry = {
+    content: `${actor.principal.name} moved the task from ${from} to ${after}.`,
+    meta: { event: 'status', client: actor.client, before: from, after },
+  };
+  if (merge) {
+    await tx.update(taskMessages).set({ ...entry, createdAt: new Date() }).where(eq(taskMessages.id, last.id));
+  } else {
+    await appendMessage(tx, task, { type: 'system', authorKind: 'user', authorUserId: actor.principal.userId, ...entry });
+  }
+}
+
 /**
  * A person moves a task that no executor works on, such as one done by
  * people. Once a task has been sent to an executor its status is the
@@ -286,13 +327,7 @@ export async function setTaskStatus(db: Db, actor: Actor, key: string, status: T
       .where(and(eq(tasks.id, current.id), isNull(tasks.executorId)))
       .returning({ id: tasks.id });
     if (moved.length === 0) throw conflict('The task was just sent to an executor');
-    await appendMessage(tx, current, {
-      type: 'system',
-      authorKind: 'user',
-      authorUserId: actor.principal.userId,
-      content: `${actor.principal.name} moved the task from ${current.status} to ${status}.`,
-      meta: { event: 'status', client: actor.client, before: current.status, after: status },
-    });
+    await recordStatusMove(tx, actor, current, current.status, status);
   });
   return getTask(db, workspaceId, key);
 }
