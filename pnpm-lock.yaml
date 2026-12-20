@@ -14,8 +14,8 @@ importers:
         specifier: ^2.1.13
         version: 2.1.13(hono@5.0.3)
       '@hyperwindmill/caretaker-protocol':
-        specifier: 1.0.0
-        version: 1.0.0
+        specifier: 0.48.0
+        version: 0.48.0
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@electric-sql/pglite@0.6.3)(postgres@4.3.0)
@@ -557,8 +557,8 @@ packages:
     peerDependencies:
       hono: ^4 || ^5.0.0-0
 
-  '@hyperwindmill/caretaker-protocol@1.0.0':
-    resolution: {integrity: sha512-hhlXt4ltJ/etFCl+4eUsC6rMm0wEliBq/1+bJrbZu/4TPmJANeeGsLIqNrc9etxNl7nMeXQjRquhnvtWQOeUgg==}
+  '@hyperwindmill/caretaker-protocol@0.48.0':
+    resolution: {integrity: sha512-/hIsH0ta2LYa3N5ZngJR/Qd6fCmxiZI/+LCUo9rCnv9netQkSin8FHQEb7v0i1ZZvBzoNsjGKTsFIVgizpm1vw==}
     engines: {node: '>=20'}
 
   '@oxc-project/types@0.163.0':
@@ -1459,7 +1459,7 @@ snapshots:
     dependencies:
       hono: 5.0.3
 
-  '@hyperwindmill/caretaker-protocol@1.0.0': {}
+  '@hyperwindmill/caretaker-protocol@0.48.0': {}
 
   '@oxc-project/types@0.163.0': {}
 

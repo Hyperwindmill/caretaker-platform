@@ -18,9 +18,8 @@ reviewed. The tracker shows who did what, what was checked and where it stands.
 - **Opinionated, not configurable to death.** Caretaker's task states and its
   plan → develop → review cycle, instead of a workflow editor.
 
-> Status: early development. Projects, tasks, the timeline, executor tokens and
-> sign-in work; the orchestrator that hands tasks to executors and the MCP
-> server are next.
+> Status: early development. Projects, tasks, the timeline, sign-in and the
+> orchestrator that hands tasks to caretaker work; the MCP server is next.
 
 ## Run it
 
@@ -58,6 +57,24 @@ Any provider works: Keycloak, Authentik, Zitadel, Entra ID, Google, ...
 | `OIDC_SCOPES` | Default `openid profile email`. |
 | `OIDC_ALLOW_HTTP` | `true` allows a plain-http provider. Development only. |
 | `ALLOWED_EMAILS` | Emails or `@domains` allowed in; matched against verified emails only. Empty: anyone the provider lets in. |
+
+## Connect caretaker
+
+An executor is a caretaker instance (or the caretaker-tasks board) that does
+the work on its own machine with its own keys. It polls the tracker; the
+tracker never opens a connection to it.
+
+1. In the tracker, **Executors → Connect executor**. Copy the endpoint
+   (`<PUBLIC_URL>/orchestrator/v1`) and the token, which is shown once.
+2. In caretaker (`caretaker-cli web` or the desktop app), **Settings →
+   Orchestration**: paste both and enable it. With the `approve` policy
+   caretaker holds every write for you to approve; `auto` applies them.
+3. Back in the tracker, open a project and **Link an executor**: pick the
+   executor and the caretaker project its tasks go to.
+4. **Activate** a task. It is created on caretaker, which plans, develops and
+   reviews it with its own agents; status, checklist, branch and every cycle
+   come back to the task's timeline. Comments and title or objective edits go
+   to caretaker; **Pause** stops it there.
 
 ## Develop
 

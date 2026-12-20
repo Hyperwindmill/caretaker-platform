@@ -22,6 +22,8 @@ export interface Project {
   reviewEnabled: boolean;
   sddEnabled: boolean;
   executorId: string | null;
+  /** The project id on the executor. */
+  executorProjectId: string | null;
   nextTaskSeq: number;
   archived: boolean;
   createdAt: string;
@@ -51,6 +53,8 @@ export interface Task {
   pullRequestUrl: string | null;
   blockedReason: string | null;
   executorId: string | null;
+  /** The task id on the executor, once it was started there. */
+  executorTaskId: string | null;
   projectSlug: string;
   projectName: string;
   assigneeAgentName: string | null;
@@ -90,6 +94,7 @@ export interface Executor {
   revokedAt: string | null;
   createdAt: string;
   online: boolean;
+  remoteProjects: { id: string; name: string }[];
 }
 
 export class ApiError extends Error {
@@ -152,6 +157,12 @@ export const api = {
   ) => request<{ task: Task }>('POST', `/projects/${project}/tasks`, input).then((r) => r.task),
   updateTask: (key: string, patch: Partial<Pick<Task, 'title' | 'objective' | 'priority' | 'labels' | 'assigneeAgentId' | 'archived'>>) =>
     request<{ task: Task }>('PATCH', `/tasks/${key}`, patch).then((r) => r.task),
+  activate: (key: string) => request<{ task: Task }>('POST', `/tasks/${key}/activate`).then((r) => r.task),
+  pause: (key: string) => request<{ task: Task }>('POST', `/tasks/${key}/pause`).then((r) => r.task),
+  bindProject: (slug: string, executorId: string | null, executorProjectId: string | null) =>
+    request<{ project: Project }>('PUT', `/projects/${slug}/executor`, { executorId, executorProjectId }).then(
+      (r) => r.project,
+    ),
   messages: (key: string) =>
     request<{ messages: TaskMessage[] }>('GET', `/tasks/${key}/messages?limit=500`).then((r) => r.messages),
   comment: (key: string, content: string) =>

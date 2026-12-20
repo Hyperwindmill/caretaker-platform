@@ -33,6 +33,16 @@ pnpm workspace, Node 26, TypeScript, ESM.
   - `src/services/` — data operations, one file per area. Services take a
     `Db` and never touch HTTP.
   - `src/app.ts` — routes. `src/auth/` — OIDC and secrets.
+  - `src/services/orchestrator.ts` — protocol v1 at `/orchestrator/v1`
+    (`health`, `register`, `poll`; Bearer executor token). Every request to
+    an executor is an `envelopes` row (queued → offered → done), offered on
+    each poll until its result arrives (at-least-once; results are applied
+    once, by envelope id). The tracker only ever asks for documented routes
+    (`isDocumentedRoute`): it creates tasks, changes their status, forwards
+    comments and edits, and reads back projects, tasks and messages
+    (`sync-*` envelopes, scheduled by the poll itself). Mirrored messages are
+    deduplicated by the executor's message id; a forwarded comment is linked
+    to its copy instead of being stored twice.
 - `apps/web` — React 19 + Vite, React Router, TanStack Query, plain CSS with
   tokens in `src/styles.css` (dark, cyan accent: caretaker's look grown into a
   portal). No component library.
@@ -45,8 +55,9 @@ pnpm workspace, Node 26, TypeScript, ESM.
   through `inWorkspace()`: one transaction as role `caretaker_app` with
   `app.workspace_id` set. A new team table needs `workspace_id`, a grant to
   `caretaker_app` and a policy in a new migration, plus a case in
-  `src/db/rls.test.ts`. Only sign-in, session lookup and (later) executor
-  polling run outside `inWorkspace`, as the owner role.
+  `src/db/rls.test.ts`. Only sign-in, session lookup and the executor
+  token lookup run outside `inWorkspace`, as the owner role; a poll then runs
+  inside the executor's workspace.
 - **Ownership in protocol v1.** The tracker owns title, objective, priority,
   labels, assignment. The executor owns status, checklist, branch and cycle
   messages; the tracker only mirrors them. Do not make those editable in the

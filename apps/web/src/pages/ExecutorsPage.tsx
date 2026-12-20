@@ -76,6 +76,11 @@ export function ExecutorsPage({ publicUrl }: { publicUrl: string }) {
                         ? `${e.instanceName} · ${e.version ?? ''} · last seen ${e.lastSeenAt ? relativeTime(e.lastSeenAt) : 'never'}`
                         : 'Waiting for the first connection'}
                   </div>
+                  {!e.revokedAt && e.remoteProjects.length > 0 && (
+                    <div className="faint" style={{ fontSize: 12 }}>
+                      Projects: {e.remoteProjects.map((p) => p.name).join(', ')}
+                    </div>
+                  )}
                 </div>
                 <span className="faint" style={{ marginLeft: 'auto', fontSize: 12 }} title={fullTime(e.createdAt)}>
                   created {relativeTime(e.createdAt)}

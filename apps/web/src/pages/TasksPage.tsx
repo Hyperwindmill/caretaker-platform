@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, type TaskStatus } from '../api';
 import { NewTaskDialog } from '../components/NewTaskDialog';
+import { ExecutorBinding } from '../components/ExecutorBinding';
 import { PriorityLabel, Progress, StatusBadge } from '../components/bits';
 import { fullTime, relativeTime, STATUS_COLORS, STATUS_ORDER } from '../format';
 
@@ -44,6 +45,7 @@ export function TasksPage() {
           <h1 className="topbar__title">{title}</h1>
         </div>
         <div className="topbar__actions">
+          {project.data && <ExecutorBinding project={project.data} />}
           <div className="search">
             <Search size={14} className="search__icon" />
             <input

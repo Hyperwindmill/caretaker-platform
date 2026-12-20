@@ -22,6 +22,13 @@
       "when": 1797805999165,
       "tag": "0002_protocol_message_types",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797806159598,
+      "tag": "0003_executor_sync",
+      "breakpoints": true
     }
   ]
 }
