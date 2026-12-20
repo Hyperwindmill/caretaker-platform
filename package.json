@@ -12,6 +12,11 @@
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "dev:server": "pnpm -F @caretaker-platform/server dev",
-    "dev:web": "pnpm -F @caretaker-platform/web dev"
+    "dev:web": "pnpm -F @caretaker-platform/web dev",
+    "changeset": "changeset",
+    "version-packages": "changeset version && pnpm install --lockfile-only"
+  },
+  "devDependencies": {
+    "@changesets/cli": "3.2.0"
   }
 }
