@@ -105,27 +105,23 @@ interface only.
 
 ## Develop
 
-Node 26 and pnpm 11.
+Node 26, pnpm 11 and Docker.
 
 ```bash
 pnpm install
-docker compose --profile keycloak up -d db keycloak   # Postgres on the compose network, Keycloak on :9091
+pnpm dev         # Postgres + Keycloak in Docker, then server and web with hot reload
 ```
 
-The dev server needs Postgres reachable from the host: either add
-`ports: ["5432:5432"]` to `db` in a `docker-compose.override.yml`, or point
-`DATABASE_URL` at any Postgres 17.
+`pnpm dev` starts Postgres (host port 5432) and the development Keycloak
+(:9091) from `docker-compose.dev.yml`, waits until both are healthy, then runs
+the server (`tsx watch`, :9090) and the web app (Vite, :5173) side by side.
+Open http://localhost:5173 and sign in as `dev` / `dev`. Ctrl+C stops server
+and web; `pnpm dev:down` stops the containers (data is kept).
 
-```bash
-# apps/server
-DATABASE_URL=postgres://caretaker:caretaker@localhost:5432/caretaker \
-PUBLIC_URL=http://localhost:5173 \
-OIDC_ISSUER=http://localhost:9091/realms/caretaker \
-OIDC_CLIENT_ID=caretaker-platform OIDC_CLIENT_SECRET=dev-secret-change-me OIDC_ALLOW_HTTP=true \
-pnpm dev:server
-
-pnpm dev:web     # Vite on http://localhost:5173, proxies /api to :9090
-```
+The server reads its settings from `apps/server/.env.development`. Override
+them in `apps/server/.env.development.local` (not committed) or in the shell.
+`DEV_POSTGRES_PORT` and `KEYCLOAK_PORT` move the containers' host ports; set
+`DATABASE_URL` (or `OIDC_ISSUER`) to match.
 
 ```bash
 pnpm test        # server tests run on PGlite (in-memory Postgres): no database needed
