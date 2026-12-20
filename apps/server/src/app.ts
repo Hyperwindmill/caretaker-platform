@@ -19,7 +19,7 @@ import { ServiceError } from './services/errors.js';
 import { createExecutor, listExecutors, revokeExecutor } from './services/executors.js';
 import { listAgents } from './services/agents.js';
 import { createProject, getProject, listProjects, updateProject, type Actor } from './services/projects.js';
-import { createTask, getTask, listMessages, listTasks, parseStatuses, PRIORITIES } from './services/tasks.js';
+import { createTask, getTask, listMessages, listTasks, parseStatuses, PRIORITIES, setTaskStatus } from './services/tasks.js';
 import { commentOnTask, editTask } from './services/task_actions.js';
 import {
   activateTask,
@@ -30,7 +30,7 @@ import {
   poll,
   register,
 } from './services/orchestrator.js';
-import { PROTOCOL_VERSION } from './protocol/index.js';
+import { PROTOCOL_VERSION, TASK_STATUS_VALUES } from './protocol/index.js';
 import { createPersonalToken, listPersonalTokens, revokePersonalToken } from './services/tokens.js';
 import { handleMcp } from './mcp/server.js';
 
@@ -261,6 +261,10 @@ export function createApp(opts: AppOptions) {
   api.post('/tasks/:key/pause', async (c) =>
     c.json({ task: await pauseTask(c.get('db'), actor(c), c.req.param('key')) }),
   );
+  api.put('/tasks/:key/status', async (c) => {
+    const { status } = await body(c, z.object({ status: z.enum(TASK_STATUS_VALUES) }));
+    return c.json({ task: await setTaskStatus(c.get('db'), actor(c), c.req.param('key'), status) });
+  });
   api.get('/tasks/:key/messages', async (c) => {
     const messages = await listMessages(c.get('db'), c.get('principal').workspaceId, c.req.param('key'), {
       after: intParam(c.req.query('after'), 'after'),

@@ -11,7 +11,7 @@ import { listExecutors } from '../services/executors.js';
 import { activateTask, bindProject, pauseTask } from '../services/orchestrator.js';
 import { createProject, getProject, listProjects, updateProject, type Actor } from '../services/projects.js';
 import { commentOnTask, editTask } from '../services/task_actions.js';
-import { createTask, getTask, listMessages, listTasks, PRIORITIES, type TaskView } from '../services/tasks.js';
+import { createTask, getTask, listMessages, listTasks, PRIORITIES, setTaskStatus, type TaskView } from '../services/tasks.js';
 import { principalForToken } from '../services/tokens.js';
 
 const VERSION: string = (() => {
@@ -25,6 +25,7 @@ const VERSION: string = (() => {
 const INSTRUCTIONS = `Caretaker Platform is a team tracker. Projects hold tasks (keys like "web-12").
 A task is worked on by an executor (a caretaker instance) once its project is linked to one and the task is activated:
 from then on its status, checklist and branch come from the executor, and comments and title or objective edits are passed on to it.
+A task that is not on an executor (work done by people) has its status set by hand with task_set_status.
 The tracker itself runs nothing. Agents, projects and their executor link are configured here.`;
 
 /** What a model needs of a task, without the tracker's bookkeeping. */
@@ -253,7 +254,7 @@ function buildServer(db: Db, actor: Actor): McpServer {
   );
   tool(
     'task_update',
-    "Change a task's title, objective, priority, labels, assignee or archived flag. Status, checklist and branch belong to the executor.",
+    "Change a task's title, objective, priority, labels, assignee or archived flag. Status, checklist and branch belong to the executor; see task_set_status for tasks not on one.",
     {
       key: z.string(),
       title: z.string().optional(),
@@ -289,6 +290,12 @@ function buildServer(db: Db, actor: Actor): McpServer {
     "Start a task on its project's executor, or resume a paused or blocked one.",
     { key: z.string() },
     async (a, ctx) => taskOut(await activateTask(ctx.db, ctx.actor, a.key)),
+  );
+  tool(
+    'task_set_status',
+    'Set the status of a task that is not on an executor, such as one people work on. A task sent to an executor takes its status from there: use task_activate or task_pause.',
+    { key: z.string(), status: z.enum(TASK_STATUS_VALUES) },
+    async (a, ctx) => taskOut(await setTaskStatus(ctx.db, ctx.actor, a.key, a.status)),
   );
   tool(
     'task_pause',

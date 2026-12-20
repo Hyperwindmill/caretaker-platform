@@ -1,10 +1,10 @@
-import { and, asc, desc, eq, gt, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, Tx } from '../db/client.js';
 import { agents, projects, taskMessages, tasks, users } from '../db/schema.js';
 import { TASK_STATUSES, type TaskMessageType, type TaskStatus } from '../protocol/index.js';
 import type { Actor } from './projects.js';
 import { getProject } from './projects.js';
-import { badRequest, notFound } from './errors.js';
+import { badRequest, conflict, notFound } from './errors.js';
 
 export type Task = typeof tasks.$inferSelect;
 export type TaskMessage = typeof taskMessages.$inferSelect;
@@ -221,7 +221,8 @@ const PATCHABLE = [
 
 /**
  * Edits the fields the tracker owns. Status, checklist and branch belong to
- * the executor in protocol v1 and are not editable here. Every real change
+ * the executor in protocol v1 and are not editable here (a person moves the
+ * status of a task that is not on an executor with `setTaskStatus`). Every real change
  * leaves a system message on the timeline with before and after.
  */
 export async function updateTask(db: Db, actor: Actor, key: string, patch: TaskPatch): Promise<TaskView> {
@@ -259,6 +260,38 @@ export async function updateTask(db: Db, actor: Actor, key: string, patch: TaskP
       authorUserId: actor.principal.userId,
       content: `${actor.principal.name} changed ${Object.keys(changes).join(', ')}.`,
       meta: { event: 'updated', client: actor.client, before, after: changes },
+    });
+  });
+  return getTask(db, workspaceId, key);
+}
+
+/**
+ * A person moves a task that no executor works on, such as one done by
+ * people. Once a task has been sent to an executor its status is the
+ * executor's (protocol v1): the person activates or pauses it instead.
+ */
+export async function setTaskStatus(db: Db, actor: Actor, key: string, status: TaskStatus): Promise<TaskView> {
+  if (!(TASK_STATUSES as readonly string[]).includes(status)) throw badRequest(`Unknown status ${status}`);
+  const workspaceId = actor.principal.workspaceId;
+  const current = await getTask(db, workspaceId, key);
+  if (current.executorId) {
+    throw conflict('The status of this task comes from its executor: activate or pause it instead');
+  }
+  if (current.status === status) return current;
+  await db.transaction(async (tx) => {
+    // The condition holds in the same statement: a task sent to an executor meanwhile is left alone.
+    const moved = await tx
+      .update(tasks)
+      .set({ status, blockedReason: null, updatedAt: new Date() })
+      .where(and(eq(tasks.id, current.id), isNull(tasks.executorId)))
+      .returning({ id: tasks.id });
+    if (moved.length === 0) throw conflict('The task was just sent to an executor');
+    await appendMessage(tx, current, {
+      type: 'system',
+      authorKind: 'user',
+      authorUserId: actor.principal.userId,
+      content: `${actor.principal.name} moved the task from ${current.status} to ${status}.`,
+      meta: { event: 'status', client: actor.client, before: current.status, after: status },
     });
   });
   return getTask(db, workspaceId, key);

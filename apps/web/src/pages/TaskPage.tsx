@@ -2,11 +2,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, ArchiveRestore, Circle, CircleCheck, CircleDot, CircleSlash, Info, Pause, Pencil, Play } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
-import { api, type ChecklistItem, type Priority, type Task, type TaskMessage } from '../api';
+import { api, type ChecklistItem, type Priority, type Task, type TaskMessage, type TaskStatus } from '../api';
 import { Markdown, StatusBadge } from '../components/bits';
 import { MarkdownEditor } from '../components/MarkdownEditor';
 import { TaskTextFields } from '../components/TaskTextFields';
-import { fullTime, PRIORITY_LABELS, PRIORITY_ORDER, relativeTime } from '../format';
+import { fullTime, PRIORITY_LABELS, PRIORITY_ORDER, relativeTime, STATUS_COLORS, STATUS_ORDER } from '../format';
 
 export function TaskPage() {
   const { key } = useParams() as { key: string };
@@ -37,7 +37,8 @@ export function TaskPage() {
   });
 
   const control = useMutation({
-    mutationFn: (action: 'activate' | 'pause') => (action === 'activate' ? api.activate(key) : api.pause(key)),
+    mutationFn: (action: 'activate' | 'pause' | { status: TaskStatus }) =>
+      action === 'activate' ? api.activate(key) : action === 'pause' ? api.pause(key) : api.setStatus(key, action.status),
     onSuccess: (t) => {
       qc.setQueryData(['task', key], t);
       void qc.invalidateQueries({ queryKey: ['messages', key] });
@@ -48,6 +49,9 @@ export function TaskPage() {
   if (task.error) return <div className="empty">{task.error.message}</div>;
   if (!task.data) return null;
   const t = task.data;
+  // Until the task is sent to an executor, its status is the people's to move.
+  const manual = !t.executorId;
+  const canActivate = t.executorTaskId ? CAN_ACTIVATE.includes(t.status) : manual && t.status !== 'done';
 
   return (
     <>
@@ -62,7 +66,7 @@ export function TaskPage() {
           <span className="faint" title={fullTime(t.updatedAt)}>
             Updated {relativeTime(t.updatedAt)}
           </span>
-          {CAN_ACTIVATE.includes(t.status) && (
+          {canActivate && (
             <button
               className="btn btn--primary"
               onClick={() => control.mutate('activate')}
@@ -145,7 +149,24 @@ export function TaskPage() {
             <div className="props">
               <span className="props__key">Status</span>
               <span className="props__value">
-                <StatusBadge status={t.status} />
+                {manual ? (
+                  <select
+                    className="select select--inline status-select"
+                    style={{ borderLeftColor: STATUS_COLORS[t.status] }}
+                    value={t.status}
+                    disabled={control.isPending}
+                    title="No executor works on this task: set its status by hand"
+                    onChange={(e) => control.mutate({ status: e.target.value as TaskStatus })}
+                  >
+                    {STATUS_ORDER.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <StatusBadge status={t.status} />
+                )}
               </span>
 
               <span className="props__key">Assignee</span>
@@ -223,7 +244,9 @@ export function TaskPage() {
             </div>
             <p className="faint" style={{ fontSize: 12, marginTop: 24, display: 'flex', gap: 6 }}>
               <Info size={14} style={{ flexShrink: 0, marginTop: 1 }} />
-              Status, checklist and branch come from the executor working on the task.
+              {manual
+                ? 'Set the status by hand while no executor works on the task. Once it is activated, status, checklist and branch come from the executor.'
+                : 'Status, checklist and branch come from the executor working on the task.'}
             </p>
           </aside>
         </div>
