@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, ArchiveRestore, Circle, CircleCheck, CircleDot, CircleSlash, Info, Pause, Pencil, Play, X } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowDownNarrowWide, ArrowUpNarrowWide, Circle, CircleCheck, CircleDot, CircleSlash, Info, Pause, Pencil, Play, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api, type ChecklistItem, type Priority, type Task, type TaskMessage, type TaskStatus } from '../api';
@@ -26,6 +26,7 @@ export function TaskPage() {
   const executors = useQuery({ queryKey: ['executors'], queryFn: api.executors });
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
   const [editing, setEditing] = useState<false | 'title' | 'objective'>(false);
+  const [order, setOrder] = useTimelineOrder();
 
   const update = useMutation({
     mutationFn: (patch: Parameters<typeof api.updateTask>[1]) => api.updateTask(key, patch),
@@ -139,9 +140,22 @@ export function TaskPage() {
               <Checklist taskKey={key} items={t.checklist} editable={manual} />
             </section>
             <section className="task-detail__section">
-              <span className="section-label">Activity</span>
-              <Timeline messages={messages.data ?? []} />
-              <Composer taskKey={key} />
+              <div className="section-head">
+                <span className="section-label">Activity</span>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => setOrder(order === 'asc' ? 'desc' : 'asc')}
+                  title={order === 'asc' ? 'Show the newest first' : 'Show the oldest first'}
+                >
+                  {order === 'asc' ? <ArrowUpNarrowWide size={13} /> : <ArrowDownNarrowWide size={13} />}
+                  {order === 'asc' ? 'Oldest first' : 'Newest first'}
+                </button>
+              </div>
+              {/* The composer sits at the newest end of the timeline. */}
+              {order === 'desc' && <Composer taskKey={key} />}
+              <Timeline messages={messages.data ?? []} order={order} />
+              {order === 'asc' && <Composer taskKey={key} />}
             </section>
           </div>
 
@@ -495,11 +509,37 @@ function collapseRepeats(messages: TaskMessage[]): { m: TaskMessage; count: numb
   return out;
 }
 
-function Timeline({ messages }: { messages: TaskMessage[] }) {
+type TimelineOrder = 'asc' | 'desc';
+const ORDER_KEY = 'caretaker.timelineOrder';
+
+/** The timeline's order, oldest or newest first, remembered in this browser for every task. */
+function useTimelineOrder(): [TimelineOrder, (o: TimelineOrder) => void] {
+  const [order, setOrder] = useState<TimelineOrder>(() => {
+    try {
+      return localStorage.getItem(ORDER_KEY) === 'desc' ? 'desc' : 'asc';
+    } catch {
+      return 'asc';
+    }
+  });
+  const set = (o: TimelineOrder) => {
+    setOrder(o);
+    try {
+      localStorage.setItem(ORDER_KEY, o);
+    } catch {
+      // Storage refused (private mode): the choice lasts until the page is left.
+    }
+  };
+  return [order, set];
+}
+
+function Timeline({ messages, order }: { messages: TaskMessage[]; order: TimelineOrder }) {
   if (messages.length === 0) return <div className="faint">No activity yet.</div>;
+  // Repeats are collapsed in time order, so the latest of a run stays the one shown.
+  const entries = collapseRepeats(messages);
+  if (order === 'desc') entries.reverse();
   return (
     <div className="timeline">
-      {collapseRepeats(messages).map(({ m, count }) =>
+      {entries.map(({ m, count }) =>
         m.type === 'system' ? (
           <div key={m.id} className="timeline__system" title={fullTime(m.createdAt)}>
             <Info size={13} className="timeline__system-icon" />
