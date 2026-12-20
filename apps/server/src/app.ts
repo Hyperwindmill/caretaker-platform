@@ -1,0 +1,290 @@
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { HTTPException } from 'hono/http-exception';
+import { serveStatic } from '@hono/node-server/serve-static';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+import { inWorkspace, type Db } from './db/client.js';
+import {
+  closeSession,
+  openSession,
+  principalForSession,
+  provisionUser,
+  SESSION_TTL_MS,
+  type Principal,
+} from './services/auth.js';
+import type { LoginChecks, OidcProvider } from './auth/oidc.js';
+import { ServiceError } from './services/errors.js';
+import {
+  createExecutor,
+  listAgents,
+  listExecutors,
+  revokeExecutor,
+} from './services/executors.js';
+import { createProject, getProject, listProjects, updateProject, type Actor } from './services/projects.js';
+import {
+  addComment,
+  createTask,
+  getTask,
+  listMessages,
+  listTasks,
+  parseStatuses,
+  PRIORITIES,
+  updateTask,
+} from './services/tasks.js';
+import { PROTOCOL_VERSION } from './protocol/index.js';
+
+export const SESSION_COOKIE = 'ct_session';
+const LOGIN_COOKIE = 'ct_login';
+
+export interface AppOptions {
+  db: Db;
+  publicUrl: string;
+  secureCookies?: boolean;
+  /** Built web app to serve at `/` (SPA fallback to index.html). */
+  webDir?: string;
+  oidc: OidcProvider;
+  allowedEmails?: string[];
+}
+
+/** Only same-site paths may be a post-login destination. */
+export function safeReturnTo(value: string | undefined): string {
+  if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return '/';
+  return value;
+}
+
+/** `db` in a handler is the request's workspace-confined transaction. */
+type Env = { Variables: { principal: Principal; db: Db } };
+
+const projectCreate = z.object({
+  slug: z.string(),
+  name: z.string(),
+  description: z.string().nullish(),
+  repositoryUrl: z.string().nullish(),
+  defaultBranch: z.string().nullish(),
+});
+const projectPatch = projectCreate.omit({ slug: true }).partial().extend({ archived: z.boolean().optional() });
+const taskCreate = z.object({
+  title: z.string(),
+  objective: z.string().optional(),
+  priority: z.enum(PRIORITIES).optional(),
+  labels: z.array(z.string()).optional(),
+  assigneeAgentId: z.string().uuid().nullish(),
+  assigneeUserId: z.string().uuid().nullish(),
+});
+const taskPatch = taskCreate.partial().extend({ archived: z.boolean().optional() });
+
+async function body<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
+  let raw: unknown;
+  try {
+    raw = await c.req.json();
+  } catch {
+    throw new HTTPException(400, { message: 'Body must be JSON' });
+  }
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    throw new HTTPException(400, { message: z.prettifyError(parsed.error) });
+  }
+  return parsed.data;
+}
+
+function intParam(value: string | undefined, name: string): number | undefined {
+  if (value === undefined || value === '') return undefined;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 0) throw new HTTPException(400, { message: `${name} must be a non-negative integer` });
+  return n;
+}
+
+export function createApp(opts: AppOptions) {
+  const { db } = opts;
+  const app = new Hono<Env>();
+
+  app.onError((err, c) => {
+    if (err instanceof ServiceError) return c.json({ error: err.message }, err.status);
+    if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
+    console.error(err);
+    return c.json({ error: 'Internal error' }, 500);
+  });
+
+  const actor = (c: Context<Env>): Actor => ({ principal: c.get('principal'), client: 'web' });
+
+  // --- Public ---------------------------------------------------------------
+
+  app.get('/api/health', (c) => c.json({ ok: true, protocol: PROTOCOL_VERSION }));
+
+  // Sign-in: redirect to the OpenID Provider, then back to /api/auth/callback.
+  // The PKCE verifier, state and nonce wait in a short-lived HttpOnly cookie.
+  app.get('/api/auth/login', async (c) => {
+    const { url, checks } = await opts.oidc.startLogin();
+    const pending = { ...checks, returnTo: safeReturnTo(c.req.query('returnTo')) };
+    setCookie(c, LOGIN_COOKIE, Buffer.from(JSON.stringify(pending)).toString('base64url'), {
+      httpOnly: true,
+      sameSite: 'Lax',
+      secure: opts.secureCookies ?? false,
+      path: '/api/auth',
+      maxAge: 600,
+    });
+    return c.redirect(url, 302);
+  });
+
+  app.get('/api/auth/callback', async (c) => {
+    const raw = getCookie(c, LOGIN_COOKIE);
+    deleteCookie(c, LOGIN_COOKIE, { path: '/api/auth' });
+    let pending: (LoginChecks & { returnTo: string }) | null = null;
+    try {
+      pending = raw ? JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) : null;
+    } catch {
+      pending = null;
+    }
+    if (!pending?.state || !pending.codeVerifier || !pending.nonce) {
+      return c.redirect('/login?error=expired', 302);
+    }
+    // The provider redirected to the public URL: rebuild it from there, not
+    // from the Host header a proxy may have rewritten.
+    const reqUrl = new URL(c.req.url);
+    const callbackUrl = new URL(`${opts.publicUrl}/api/auth/callback${reqUrl.search}`);
+    let result;
+    try {
+      result = await opts.oidc.finishLogin(callbackUrl, pending);
+    } catch (err) {
+      console.warn('OIDC callback failed:', err instanceof Error ? err.message : err);
+      return c.redirect('/login?error=failed', 302);
+    }
+    let userId: string;
+    try {
+      userId = await provisionUser(db, result.claims, opts.allowedEmails ?? []);
+    } catch (err) {
+      if (err instanceof ServiceError && err.status === 403) return c.redirect('/login?error=denied', 302);
+      throw err;
+    }
+    const token = await openSession(db, userId, result.idToken);
+    setCookie(c, SESSION_COOKIE, token, {
+      httpOnly: true,
+      sameSite: 'Lax',
+      secure: opts.secureCookies ?? false,
+      path: '/',
+      maxAge: Math.floor(SESSION_TTL_MS / 1000),
+    });
+    return c.redirect(safeReturnTo(pending.returnTo), 302);
+  });
+
+  // Ends the tracker session and answers where to send the browser to end
+  // the provider's session too (null when it has no end_session_endpoint).
+  app.post('/api/auth/logout', async (c) => {
+    const token = getCookie(c, SESSION_COOKIE);
+    const idToken = token ? await closeSession(db, token) : null;
+    deleteCookie(c, SESSION_COOKIE, { path: '/' });
+    let logoutUrl: string | null = null;
+    try {
+      logoutUrl = await opts.oidc.logoutUrl(idToken);
+    } catch {
+      logoutUrl = null;
+    }
+    return c.json({ ok: true, logoutUrl });
+  });
+
+  // --- Session-authenticated API --------------------------------------------
+
+  // Every API request on behalf of a person runs in one transaction confined
+  // to their workspace by row-level security (see inWorkspace). The session
+  // lookup itself happens before, as the owner role.
+  const requireSession: MiddlewareHandler<Env> = async (c, next) => {
+    const token = getCookie(c, SESSION_COOKIE);
+    const principal = token ? await principalForSession(db, token) : null;
+    if (!principal) return c.json({ error: 'Not signed in' }, 401);
+    c.set('principal', principal);
+    await inWorkspace(db, principal.workspaceId, async (tx) => {
+      c.set('db', tx as unknown as Db);
+      await next();
+      // A handler that failed has already been answered by onError: roll back.
+      if (c.error) throw c.error;
+    });
+  };
+
+  const api = new Hono<Env>();
+  api.use('*', requireSession);
+
+  api.get('/auth/me', (c) => c.json({ user: c.get('principal'), publicUrl: opts.publicUrl }));
+
+  api.get('/projects', async (c) => {
+    const all = c.req.query('archived') === 'true';
+    return c.json({ projects: await listProjects(c.get('db'), c.get('principal').workspaceId, all) });
+  });
+  api.post('/projects', async (c) => {
+    const project = await createProject(c.get('db'), actor(c), await body(c, projectCreate));
+    return c.json({ project }, 201);
+  });
+  api.get('/projects/:slug', async (c) =>
+    c.json({ project: await getProject(c.get('db'), c.get('principal').workspaceId, c.req.param('slug')) }),
+  );
+  api.patch('/projects/:slug', async (c) =>
+    c.json({ project: await updateProject(c.get('db'), actor(c), c.req.param('slug'), await body(c, projectPatch)) }),
+  );
+
+  const taskQuery = (c: Context<Env>) => ({
+    status: parseStatuses(c.req.query('status')),
+    assigneeAgentId: c.req.query('agent') || undefined,
+    assigneeUserId: c.req.query('user') === 'me' ? c.get('principal').userId : c.req.query('user') || undefined,
+    includeArchived: c.req.query('archived') === 'true',
+    q: c.req.query('q'),
+  });
+
+  api.get('/projects/:slug/tasks', async (c) => {
+    const ws = c.get('principal').workspaceId;
+    await getProject(c.get('db'), ws, c.req.param('slug'));
+    return c.json({ tasks: await listTasks(c.get('db'), ws, { ...taskQuery(c), projectSlug: c.req.param('slug') }) });
+  });
+  api.post('/projects/:slug/tasks', async (c) => {
+    const task = await createTask(c.get('db'), actor(c), c.req.param('slug'), await body(c, taskCreate));
+    return c.json({ task }, 201);
+  });
+
+  api.get('/tasks', async (c) =>
+    c.json({ tasks: await listTasks(c.get('db'), c.get('principal').workspaceId, taskQuery(c)) }),
+  );
+  api.get('/tasks/:key', async (c) =>
+    c.json({ task: await getTask(c.get('db'), c.get('principal').workspaceId, c.req.param('key')) }),
+  );
+  api.patch('/tasks/:key', async (c) =>
+    c.json({ task: await updateTask(c.get('db'), actor(c), c.req.param('key'), await body(c, taskPatch)) }),
+  );
+  api.get('/tasks/:key/messages', async (c) => {
+    const messages = await listMessages(c.get('db'), c.get('principal').workspaceId, c.req.param('key'), {
+      after: intParam(c.req.query('after'), 'after'),
+      limit: intParam(c.req.query('limit'), 'limit'),
+    });
+    return c.json({ messages });
+  });
+  api.post('/tasks/:key/messages', async (c) => {
+    const { content } = await body(c, z.object({ content: z.string() }));
+    return c.json({ message: await addComment(c.get('db'), actor(c), c.req.param('key'), content) }, 201);
+  });
+
+  api.get('/agents', async (c) => c.json({ agents: await listAgents(c.get('db'), c.get('principal').workspaceId) }));
+
+  api.get('/executors', async (c) =>
+    c.json({ executors: await listExecutors(c.get('db'), c.get('principal').workspaceId) }),
+  );
+  api.post('/executors', async (c) => {
+    const { name } = await body(c, z.object({ name: z.string() }));
+    const created = await createExecutor(c.get('db'), actor(c), name);
+    return c.json({ ...created, endpoint: `${opts.publicUrl}/orchestrator/v1` }, 201);
+  });
+  api.post('/executors/:id/revoke', async (c) =>
+    c.json({ executor: await revokeExecutor(c.get('db'), actor(c), c.req.param('id')) }),
+  );
+
+  app.route('/api', api);
+  app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
+
+  // --- Web app ----------------------------------------------------------------
+
+  if (opts.webDir && existsSync(path.join(opts.webDir, 'index.html'))) {
+    const indexHtml = readFileSync(path.join(opts.webDir, 'index.html'), 'utf8');
+    app.use('/*', serveStatic({ root: path.relative(process.cwd(), opts.webDir) || '.' }));
+    app.get('*', (c) => c.html(indexHtml));
+  }
+
+  return app;
+}

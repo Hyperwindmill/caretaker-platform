@@ -1,0 +1,40 @@
+import { useQuery } from '@tanstack/react-query';
+import { Navigate, Route, Routes, useLocation } from 'react-router';
+import { api, ApiError } from './api';
+import { Layout } from './components/Layout';
+import { LoginPage } from './pages/LoginPage';
+import { TasksPage } from './pages/TasksPage';
+import { TaskPage } from './pages/TaskPage';
+import { ProjectsPage } from './pages/ProjectsPage';
+import { ExecutorsPage } from './pages/ExecutorsPage';
+import { AgentsPage } from './pages/AgentsPage';
+
+export function App() {
+  const location = useLocation();
+  const me = useQuery({ queryKey: ['me'], queryFn: api.me, retry: false });
+
+  if (location.pathname === '/login') return <LoginPage />;
+  if (me.isPending) return null;
+  if (me.error) {
+    if (me.error instanceof ApiError && me.error.status === 401) {
+      const returnTo = location.pathname + location.search;
+      return <Navigate to={`/login?returnTo=${encodeURIComponent(returnTo)}`} replace />;
+    }
+    return <div className="empty">The tracker is not reachable: {me.error.message}</div>;
+  }
+
+  return (
+    <Layout user={me.data.user}>
+      <Routes>
+        <Route path="/" element={<Navigate to="/tasks" replace />} />
+        <Route path="/tasks" element={<TasksPage />} />
+        <Route path="/tasks/:key" element={<TaskPage />} />
+        <Route path="/projects" element={<ProjectsPage />} />
+        <Route path="/projects/:slug" element={<TasksPage />} />
+        <Route path="/executors" element={<ExecutorsPage publicUrl={me.data.publicUrl} />} />
+        <Route path="/agents" element={<AgentsPage />} />
+        <Route path="*" element={<div className="empty">Page not found.</div>} />
+      </Routes>
+    </Layout>
+  );
+}

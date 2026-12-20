@@ -1,0 +1,90 @@
+import { useQuery } from '@tanstack/react-query';
+import { Bot, FolderKanban, ListTodo, LogOut, Plus, Server } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { NavLink } from 'react-router';
+import { api, type User } from '../api';
+import { NewProjectDialog } from './NewProjectDialog';
+
+function initials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]!.toUpperCase())
+    .join('');
+}
+
+async function signOut() {
+  const { logoutUrl } = await api.logout().catch(() => ({ logoutUrl: null as string | null }));
+  window.location.href = logoutUrl ?? '/login';
+}
+
+export function Layout({ user, children }: { user: User; children: ReactNode }) {
+  const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
+  const [creating, setCreating] = useState(false);
+
+  return (
+    <div className="layout">
+      <aside className="sidebar">
+        <div className="sidebar__brand">
+          <img className="sidebar__logo" src="/logo.png" alt="" />
+          <div>
+            <div className="sidebar__brand-name">Caretaker</div>
+            <div className="sidebar__brand-sub">Platform</div>
+          </div>
+        </div>
+
+        <nav className="sidebar__section">
+          <NavLink to="/tasks" end className="nav-link">
+            <ListTodo size={16} /> All tasks
+          </NavLink>
+          <NavLink to="/projects" end className="nav-link">
+            <FolderKanban size={16} /> Projects
+          </NavLink>
+        </nav>
+
+        <div className="sidebar__section">
+          <div className="sidebar__label">
+            <span className="section-label">Projects</span>
+            <button className="btn btn--ghost btn--icon" title="New project" onClick={() => setCreating(true)}>
+              <Plus size={14} />
+            </button>
+          </div>
+          {projects.data?.map((p) => (
+            <NavLink key={p.id} to={`/projects/${p.slug}`} className="nav-link">
+              <span className="nav-link__dot" /> {p.name}
+            </NavLink>
+          ))}
+          {projects.data?.length === 0 && <div className="faint" style={{ padding: '4px 10px' }}>No projects yet</div>}
+        </div>
+
+        <div className="sidebar__section">
+          <div className="sidebar__label">
+            <span className="section-label">Workspace</span>
+          </div>
+          <NavLink to="/executors" className="nav-link">
+            <Server size={16} /> Executors
+          </NavLink>
+          <NavLink to="/agents" className="nav-link">
+            <Bot size={16} /> Agents
+          </NavLink>
+        </div>
+
+        <div className="sidebar__footer">
+          <span className="avatar">{initials(user.name)}</span>
+          <div className="sidebar__user">
+            <div className="sidebar__user-name">{user.name}</div>
+            <div className="faint" style={{ fontSize: 11 }}>
+              {user.role}
+            </div>
+          </div>
+          <button className="btn btn--ghost btn--icon" title="Sign out" onClick={signOut}>
+            <LogOut size={15} />
+          </button>
+        </div>
+      </aside>
+      <main className="main">{children}</main>
+      {creating && <NewProjectDialog onClose={() => setCreating(false)} />}
+    </div>
+  );
+}

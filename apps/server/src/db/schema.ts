@@ -1,0 +1,426 @@
+/**
+ * Database schema (Drizzle, Postgres).
+ *
+ * Multi-workspace from day one: every row that belongs to a team carries
+ * workspace_id. The MVP interface uses a single workspace, the schema does not
+ * assume it.
+ *
+ * Ownership rule of protocol v1: the tracker is the source of truth for a
+ * task's title, objective, priority and assignment; the executor is the
+ * source of truth for the cycle state (status), the checklist and the cycle
+ * messages, which the tracker mirrors.
+ */
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import {
+  TASK_MESSAGE_TYPES,
+  TASK_STATUSES,
+  type ChecklistItem,
+} from '../protocol/index.js';
+
+const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
+const updatedAt = () => timestamp('updated_at', { withTimezone: true }).notNull().defaultNow();
+
+export const taskStatus = pgEnum('task_status', TASK_STATUSES);
+export const taskMessageType = pgEnum('task_message_type', TASK_MESSAGE_TYPES);
+export const memberRole = pgEnum('member_role', ['owner', 'member', 'viewer']);
+export const actorKind = pgEnum('actor_kind', ['user', 'agent', 'executor', 'system']);
+export const taskPriority = pgEnum('task_priority', ['none', 'low', 'medium', 'high', 'urgent']);
+export const executorKind = pgEnum('executor_kind', ['caretaker', 'board', 'claude_project', 'other']);
+export const envelopeState = pgEnum('envelope_state', ['queued', 'offered', 'done']);
+
+// --- Tenancy and people ---------------------------------------------------
+
+export const workspaces = pgTable('workspaces', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: text('name').notNull(),
+  slug: text('slug').notNull().unique(),
+  createdAt: createdAt(),
+});
+
+/**
+ * People, as the OIDC provider knows them. Identity is issuer + subject,
+ * never the email (it can change, or be reused). Email and name are
+ * refreshed from the claims at every login. The tracker stores no password.
+ */
+export const users = pgTable(
+  'users',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    oidcIssuer: text('oidc_issuer').notNull(),
+    oidcSubject: text('oidc_subject').notNull(),
+    email: text('email'),
+    name: text('name').notNull(),
+    lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('users_oidc_idx').on(t.oidcIssuer, t.oidcSubject)],
+);
+
+export const members = pgTable(
+  'members',
+  {
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: memberRole('role').notNull().default('member'),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.userId] })],
+);
+
+/** Browser sessions. Only the SHA-256 of the cookie value is stored. */
+export const sessions = pgTable('sessions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  tokenHash: text('token_hash').notNull().unique(),
+  /** The provider's ID token, kept only as id_token_hint for RP-initiated logout. */
+  idToken: text('id_token'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  createdAt: createdAt(),
+});
+
+/**
+ * Personal tokens for MCP and API clients. A token acts as its user. Created
+ * only from the web interface: no token can mint another token.
+ */
+export const apiTokens = pgTable('api_tokens', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  workspaceId: uuid('workspace_id')
+    .notNull()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  tokenHash: text('token_hash').notNull().unique(),
+  /** First characters of the clear token, to tell tokens apart in a list. */
+  prefix: text('prefix').notNull(),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  createdAt: createdAt(),
+});
+
+// --- Executors and agents -------------------------------------------------
+
+/**
+ * An executor is a program that polls the tracker and does the work: a
+ * caretaker instance, the caretaker-tasks board, later a Claude Project.
+ * One row per token. The instance fields fill in at the first /register.
+ */
+export const executors = pgTable(
+  'executors',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    /** Label set by the person who created the token. */
+    name: text('name').notNull(),
+    tokenHash: text('token_hash').notNull().unique(),
+    prefix: text('prefix').notNull(),
+    kind: executorKind('kind').notNull().default('caretaker'),
+    /** From /register: the executor's own UUID, its label and version. */
+    instanceId: text('instance_id'),
+    instanceName: text('instance_name'),
+    version: text('version'),
+    registeredAt: timestamp('registered_at', { withTimezone: true }),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('executors_workspace_idx').on(t.workspaceId)],
+);
+
+/**
+ * An agent a task can be assigned to. In protocol v1 the agent runs on the
+ * executor: `executorAgent` is the name the executor knows it by.
+ */
+export const agents = pgTable(
+  'agents',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    runner: text('runner'),
+    model: text('model'),
+    instructions: text('instructions'),
+    defaultRole: text('default_role'),
+    executorAgent: text('executor_agent'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('agents_workspace_name_idx').on(t.workspaceId, t.name)],
+);
+
+// --- Projects and tasks ---------------------------------------------------
+
+export const projects = pgTable(
+  'projects',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    /** Immutable; prefixes task keys (`<slug>-<seq>`). */
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    description: text('description'),
+    repositoryUrl: text('repository_url'),
+    defaultBranch: text('default_branch'),
+    planningEnabled: boolean('planning_enabled').notNull().default(true),
+    reviewEnabled: boolean('review_enabled').notNull().default(true),
+    sddEnabled: boolean('sdd_enabled').notNull().default(false),
+    maxRunSeconds: integer('max_run_seconds'),
+    bootstrapCommands: jsonb('bootstrap_commands').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    teardownCommands: jsonb('teardown_commands').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    /** The executor that serves this project, and the project id it uses there. */
+    executorId: uuid('executor_id').references(() => executors.id, { onDelete: 'set null' }),
+    executorProjectId: text('executor_project_id'),
+    defaultAgentId: uuid('default_agent_id').references(() => agents.id, { onDelete: 'set null' }),
+    /** High-water mark: task numbers are never reused, even after deletion. */
+    nextTaskSeq: integer('next_task_seq').notNull().default(1),
+    archived: boolean('archived').notNull().default(false),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('projects_workspace_slug_idx').on(t.workspaceId, t.slug)],
+);
+
+export const tasks = pgTable(
+  'tasks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    /** Human key, `<project slug>-<seq>`. Stored, never parsed. */
+    key: text('key').notNull(),
+    seq: integer('seq').notNull(),
+    title: text('title').notNull(),
+    objective: text('objective').notNull().default(''),
+    status: taskStatus('status').notNull().default('draft'),
+    priority: taskPriority('priority').notNull().default('none'),
+    labels: text('labels').array().notNull().default(sql`'{}'::text[]`),
+    archived: boolean('archived').notNull().default(false),
+    assigneeAgentId: uuid('assignee_agent_id').references(() => agents.id, { onDelete: 'set null' }),
+    /** Optional human assignee (open question for the MVP: kept nullable). */
+    assigneeUserId: uuid('assignee_user_id').references(() => users.id, { onDelete: 'set null' }),
+    reporterUserId: uuid('reporter_user_id').references(() => users.id, { onDelete: 'set null' }),
+    checklist: jsonb('checklist').$type<ChecklistItem[]>().notNull().default(sql`'[]'::jsonb`),
+    branch: text('branch'),
+    pullRequestUrl: text('pull_request_url'),
+    blockedReason: text('blocked_reason'),
+    /** Mirror state: the task on its executor, and the last thread message read. */
+    executorId: uuid('executor_id').references(() => executors.id, { onDelete: 'set null' }),
+    executorTaskId: text('executor_task_id'),
+    executorCursor: text('executor_cursor'),
+    /** Next message number in this task's timeline. */
+    nextMessageN: integer('next_message_n').notNull().default(1),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('tasks_workspace_key_idx').on(t.workspaceId, t.key),
+    uniqueIndex('tasks_project_seq_idx').on(t.projectId, t.seq),
+    index('tasks_project_idx').on(t.projectId),
+    index('tasks_status_idx').on(t.workspaceId, t.status),
+  ],
+);
+
+/**
+ * The task timeline: human comments and everything mirrored from the
+ * executor's thread. `n` grows by one per task and is the paging cursor.
+ */
+export const taskMessages = pgTable(
+  'task_messages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    n: integer('n').notNull(),
+    type: taskMessageType('type').notNull(),
+    authorKind: actorKind('author_kind').notNull(),
+    authorUserId: uuid('author_user_id').references(() => users.id, { onDelete: 'set null' }),
+    /** Free label for non-user authors, e.g. "developer · sonnet". */
+    authorLabel: text('author_label'),
+    content: text('content').notNull(),
+    /** Type-specific fields: cycle role and outcome, review round, … */
+    meta: jsonb('meta').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    /** Id of the message on the executor, when mirrored. Dedupes re-reads. */
+    executorMessageId: text('executor_message_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('task_messages_task_n_idx').on(t.taskId, t.n),
+    uniqueIndex('task_messages_task_exec_idx').on(t.taskId, t.executorMessageId),
+  ],
+);
+
+// --- Custom fields --------------------------------------------------------
+
+/**
+ * Custom fields add to the primary task fields, never replace them: status,
+ * priority, assignee and labels stay real columns. Definitions are
+ * workspace-wide (projectId null) or per project. Values live in their own
+ * table, one row per task and field, so a field can be added or dropped
+ * without touching `tasks`, and filtered with an index.
+ * Not exposed in the MVP: the tables exist so the schema needs no rework.
+ */
+export const customFieldType = pgEnum('custom_field_type', [
+  'text',
+  'number',
+  'boolean',
+  'date',
+  'enum',
+  'multi_enum',
+  'user',
+  'url',
+]);
+
+export interface CustomFieldOption {
+  id: string;
+  label: string;
+  color?: string;
+}
+
+export const customFields = pgTable(
+  'custom_fields',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    /** Stable machine key, used by the API and MCP. */
+    key: text('key').notNull(),
+    name: text('name').notNull(),
+    type: customFieldType('type').notNull(),
+    /** For enum and multi_enum: the allowed values. Option ids are stored in values, never labels. */
+    options: jsonb('options').$type<CustomFieldOption[]>().notNull().default(sql`'[]'::jsonb`),
+    required: boolean('required').notNull().default(false),
+    position: integer('position').notNull().default(0),
+    archived: boolean('archived').notNull().default(false),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('custom_fields_scope_key_idx')
+      .on(t.workspaceId, t.projectId, t.key)
+      .where(sql`${t.projectId} is not null`),
+    uniqueIndex('custom_fields_ws_key_idx')
+      .on(t.workspaceId, t.key)
+      .where(sql`${t.projectId} is null`),
+  ],
+);
+
+/**
+ * One value per task and field. `value` is JSON shaped by the field type:
+ * string, number, boolean, ISO date string, option id, array of option ids,
+ * user id, URL.
+ */
+export const taskCustomValues = pgTable(
+  'task_custom_values',
+  {
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    fieldId: uuid('field_id')
+      .notNull()
+      .references(() => customFields.id, { onDelete: 'cascade' }),
+    value: jsonb('value').notNull(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.taskId, t.fieldId] }),
+    index('task_custom_values_field_idx').on(t.fieldId),
+  ],
+);
+
+// --- Orchestration ledger -------------------------------------------------
+
+/**
+ * Envelopes the tracker sends to an executor (protocol v1). At-least-once:
+ * a message is offered on every poll until its result arrives.
+ */
+export const envelopes = pgTable(
+  'envelopes',
+  {
+    /** Also the protocol message id. */
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    executorId: uuid('executor_id')
+      .notNull()
+      .references(() => executors.id, { onDelete: 'cascade' }),
+    taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
+    /** Why it was sent, so the result can be routed: create-task, activate, read-messages, … */
+    purpose: text('purpose').notNull(),
+    method: text('method').notNull(),
+    path: text('path').notNull(),
+    body: jsonb('body'),
+    state: envelopeState('state').notNull().default('queued'),
+    resultStatus: integer('result_status'),
+    resultBody: jsonb('result_body'),
+    offeredAt: timestamp('offered_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('envelopes_executor_state_idx').on(t.executorId, t.state)],
+);
+
+// --- Audit ------------------------------------------------------------------
+
+/**
+ * Every configuration change leaves a trace here, with who asked for it and
+ * from which client (web, mcp:<client name>). Visible to admins.
+ */
+export const auditLog = pgTable(
+  'audit_log',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    actorKind: actorKind('actor_kind').notNull(),
+    actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+    client: text('client').notNull(),
+    action: text('action').notNull(),
+    targetType: text('target_type').notNull(),
+    targetId: text('target_id'),
+    before: jsonb('before'),
+    after: jsonb('after'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('audit_workspace_idx').on(t.workspaceId, t.createdAt)],
+);

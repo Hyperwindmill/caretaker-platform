@@ -1,0 +1,80 @@
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { sql } from 'drizzle-orm';
+import { inWorkspace, type Db } from './client.js';
+import { members, projects, sessions, tasks, users, workspaces } from './schema.js';
+import { createTestDb } from '../test/db.js';
+
+/** Drizzle wraps the driver error: match on the Postgres message underneath. */
+const pgError = (re: RegExp) => (err: any) => re.test(`${err?.message} ${err?.cause?.message ?? ''}`);
+
+describe('row-level security', () => {
+  let db: Db;
+  let close: () => Promise<void>;
+  let wsA: string;
+  let wsB: string;
+
+  before(async () => {
+    ({ db, close } = await createTestDb());
+    [{ id: wsA }] = await db.insert(workspaces).values({ name: 'A', slug: 'a' }).returning();
+    [{ id: wsB }] = await db.insert(workspaces).values({ name: 'B', slug: 'b' }).returning();
+    const [ua] = await db.insert(users).values({ oidcIssuer: 'i', oidcSubject: 'a', name: 'Alice' }).returning();
+    const [ub] = await db.insert(users).values({ oidcIssuer: 'i', oidcSubject: 'b', name: 'Bruno' }).returning();
+    await db.insert(members).values([
+      { workspaceId: wsA, userId: ua.id, role: 'owner' },
+      { workspaceId: wsB, userId: ub.id, role: 'owner' },
+    ]);
+    await db.insert(projects).values([
+      { workspaceId: wsA, slug: 'alpha', name: 'Alpha' },
+      { workspaceId: wsB, slug: 'beta', name: 'Beta' },
+    ]);
+  });
+  after(() => close());
+
+  it('shows only the current workspace, even without a filter', async () => {
+    const seen = await inWorkspace(db, wsA, (tx) => tx.select().from(projects));
+    assert.deepEqual(seen.map((p) => p.slug), ['alpha']);
+    const ws = await inWorkspace(db, wsB, (tx) => tx.select().from(workspaces));
+    assert.deepEqual(ws.map((w) => w.slug), ['b']);
+  });
+
+  it('shows only the people of the current workspace', async () => {
+    const people = await inWorkspace(db, wsA, (tx) => tx.select().from(users));
+    assert.deepEqual(people.map((u) => u.name), ['Alice']);
+  });
+
+  it('refuses writes into another workspace', async () => {
+    await assert.rejects(
+      inWorkspace(db, wsA, (tx) => tx.insert(projects).values({ workspaceId: wsB, slug: 'sneaky', name: 'x' })),
+      pgError(/row-level security/),
+    );
+  });
+
+  it('cannot touch rows of another workspace', async () => {
+    await inWorkspace(db, wsA, (tx) => tx.update(projects).set({ name: 'Hacked' }));
+    await inWorkspace(db, wsA, (tx) => tx.delete(projects).where(sql`true`));
+    const [beta] = await db.select().from(projects).where(sql`slug = 'beta'`);
+    assert.equal(beta.name, 'Beta');
+  });
+
+  it('never sees sessions, and cannot write people', async () => {
+    await assert.rejects(inWorkspace(db, wsA, (tx) => tx.select().from(sessions)), pgError(/permission denied/));
+    await assert.rejects(
+      inWorkspace(db, wsA, (tx) => tx.insert(users).values({ oidcIssuer: 'i', oidcSubject: 'x', name: 'X' })),
+      pgError(/permission denied/),
+    );
+  });
+
+  it('sees nothing when no workspace is set', async () => {
+    const rows = await db.transaction(async (tx) => {
+      await tx.execute(sql`set local role caretaker_app`);
+      return tx.select().from(tasks);
+    });
+    assert.equal(rows.length, 0);
+    const none = await db.transaction(async (tx) => {
+      await tx.execute(sql`set local role caretaker_app`);
+      return tx.select().from(projects);
+    });
+    assert.equal(none.length, 0);
+  });
+});

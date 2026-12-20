@@ -1,0 +1,164 @@
+/** Client of the tracker's REST API. Shapes mirror apps/server's JSON. */
+
+export type TaskStatus = 'draft' | 'planning' | 'active' | 'reviewing' | 'paused' | 'blocked' | 'done';
+export type Priority = 'none' | 'low' | 'medium' | 'high' | 'urgent';
+
+export interface User {
+  userId: string;
+  email: string;
+  name: string;
+  workspaceId: string;
+  role: 'owner' | 'member' | 'viewer';
+}
+
+export interface Project {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  repositoryUrl: string | null;
+  defaultBranch: string | null;
+  planningEnabled: boolean;
+  reviewEnabled: boolean;
+  sddEnabled: boolean;
+  executorId: string | null;
+  nextTaskSeq: number;
+  archived: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChecklistItem {
+  id: string;
+  text: string;
+  status: 'pending' | 'in_progress' | 'done' | 'skipped';
+}
+
+export interface Task {
+  id: string;
+  key: string;
+  seq: number;
+  title: string;
+  objective: string;
+  status: TaskStatus;
+  priority: Priority;
+  labels: string[];
+  archived: boolean;
+  assigneeAgentId: string | null;
+  assigneeUserId: string | null;
+  checklist: ChecklistItem[];
+  branch: string | null;
+  pullRequestUrl: string | null;
+  blockedReason: string | null;
+  executorId: string | null;
+  projectSlug: string;
+  projectName: string;
+  assigneeAgentName: string | null;
+  assigneeUserName: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskMessage {
+  id: string;
+  n: number;
+  type: 'chat' | 'plan' | 'review' | 'handoff' | 'system' | 'cycle' | 'block';
+  authorKind: 'user' | 'agent' | 'executor' | 'system';
+  authorLabel: string | null;
+  content: string;
+  meta: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface Agent {
+  id: string;
+  name: string;
+  runner: string | null;
+  model: string | null;
+  defaultRole: string | null;
+}
+
+export interface Executor {
+  id: string;
+  name: string;
+  prefix: string;
+  kind: string;
+  instanceName: string | null;
+  version: string | null;
+  lastSeenAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+  online: boolean;
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method,
+    credentials: 'same-origin',
+    headers: body !== undefined ? { 'content-type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error ?? res.statusText);
+  return data as T;
+}
+
+export interface TaskQuery {
+  status?: TaskStatus[];
+  q?: string;
+  archived?: boolean;
+  agent?: string;
+}
+
+function query(params: TaskQuery): string {
+  const s = new URLSearchParams();
+  if (params.status?.length) s.set('status', params.status.join(','));
+  if (params.q?.trim()) s.set('q', params.q.trim());
+  if (params.archived) s.set('archived', 'true');
+  if (params.agent) s.set('agent', params.agent);
+  const str = s.toString();
+  return str ? `?${str}` : '';
+}
+
+export const api = {
+  me: () => request<{ user: User; publicUrl: string }>('GET', '/auth/me'),
+  login: (email: string, password: string) => request<{ user: User }>('POST', '/auth/login', { email, password }),
+  logout: () => request<{ ok: true; logoutUrl: string | null }>('POST', '/auth/logout'),
+
+  projects: () => request<{ projects: Project[] }>('GET', '/projects').then((r) => r.projects),
+  project: (slug: string) => request<{ project: Project }>('GET', `/projects/${slug}`).then((r) => r.project),
+  createProject: (input: { slug: string; name: string; description?: string; repositoryUrl?: string }) =>
+    request<{ project: Project }>('POST', '/projects', input).then((r) => r.project),
+
+  tasks: (params: TaskQuery & { project?: string }) =>
+    request<{ tasks: Task[] }>(
+      'GET',
+      params.project ? `/projects/${params.project}/tasks${query(params)}` : `/tasks${query(params)}`,
+    ).then((r) => r.tasks),
+  task: (key: string) => request<{ task: Task }>('GET', `/tasks/${key}`).then((r) => r.task),
+  createTask: (
+    project: string,
+    input: { title: string; objective?: string; priority?: Priority; assigneeAgentId?: string | null },
+  ) => request<{ task: Task }>('POST', `/projects/${project}/tasks`, input).then((r) => r.task),
+  updateTask: (key: string, patch: Partial<Pick<Task, 'title' | 'objective' | 'priority' | 'labels' | 'assigneeAgentId' | 'archived'>>) =>
+    request<{ task: Task }>('PATCH', `/tasks/${key}`, patch).then((r) => r.task),
+  messages: (key: string) =>
+    request<{ messages: TaskMessage[] }>('GET', `/tasks/${key}/messages?limit=500`).then((r) => r.messages),
+  comment: (key: string, content: string) =>
+    request<{ message: TaskMessage }>('POST', `/tasks/${key}/messages`, { content }).then((r) => r.message),
+
+  agents: () => request<{ agents: Agent[] }>('GET', '/agents').then((r) => r.agents),
+  executors: () => request<{ executors: Executor[] }>('GET', '/executors').then((r) => r.executors),
+  createExecutor: (name: string) =>
+    request<{ executor: Executor; token: string; endpoint: string }>('POST', '/executors', { name }),
+  revokeExecutor: (id: string) => request<{ executor: Executor }>('POST', `/executors/${id}/revoke`),
+};
