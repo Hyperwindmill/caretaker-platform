@@ -5,6 +5,7 @@ import { Layout } from './components/Layout';
 import { LoginPage } from './pages/LoginPage';
 import { TasksPage } from './pages/TasksPage';
 import { TaskPage } from './pages/TaskPage';
+import { NewTaskPage } from './pages/NewTaskPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { ExecutorsPage } from './pages/ExecutorsPage';
 import { TokensPage } from './pages/TokensPage';
@@ -29,6 +30,7 @@ export function App() {
       <Routes>
         <Route path="/" element={<Navigate to="/tasks" replace />} />
         <Route path="/tasks" element={<TasksPage />} />
+        <Route path="/tasks/new" element={<NewTaskPage />} />
         <Route path="/tasks/:key" element={<TaskPage />} />
         <Route path="/projects" element={<ProjectsPage />} />
         <Route path="/projects/:slug" element={<TasksPage />} />

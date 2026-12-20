@@ -162,7 +162,13 @@ export const api = {
   task: (key: string) => request<{ task: Task }>('GET', `/tasks/${key}`).then((r) => r.task),
   createTask: (
     project: string,
-    input: { title: string; objective?: string; priority?: Priority; assigneeAgentId?: string | null },
+    input: {
+      title: string;
+      objective?: string;
+      priority?: Priority;
+      labels?: string[];
+      assigneeAgentId?: string | null;
+    },
   ) => request<{ task: Task }>('POST', `/projects/${project}/tasks`, input).then((r) => r.task),
   updateTask: (key: string, patch: Partial<Pick<Task, 'title' | 'objective' | 'priority' | 'labels' | 'assigneeAgentId' | 'archived'>>) =>
     request<{ task: Task }>('PATCH', `/tasks/${key}`, patch).then((r) => r.task),

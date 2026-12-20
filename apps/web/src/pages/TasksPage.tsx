@@ -3,7 +3,6 @@ import { Plus, Search } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, type TaskStatus } from '../api';
-import { NewTaskDialog } from '../components/NewTaskDialog';
 import { ExecutorBinding } from '../components/ExecutorBinding';
 import { PriorityLabel, Progress, StatusBadge } from '../components/bits';
 import { fullTime, relativeTime, STATUS_COLORS, STATUS_ORDER } from '../format';
@@ -15,7 +14,6 @@ export function TasksPage() {
   const [statuses, setStatuses] = useState<TaskStatus[]>([]);
   const [q, setQ] = useState('');
   const [archived, setArchived] = useState(false);
-  const [creating, setCreating] = useState(false);
 
   const project = useQuery({
     queryKey: ['project', slug],
@@ -55,7 +53,7 @@ export function TasksPage() {
               onChange={(e) => setQ(e.target.value)}
             />
           </div>
-          <button className="btn btn--primary" onClick={() => setCreating(true)}>
+          <button className="btn btn--primary" onClick={() => navigate(slug ? `/tasks/new?project=${encodeURIComponent(slug)}` : '/tasks/new')}>
             <Plus size={14} /> New task
           </button>
         </div>
@@ -144,7 +142,6 @@ export function TasksPage() {
           </table>
         )}
       </div>
-      {creating && <NewTaskDialog project={slug} onClose={() => setCreating(false)} />}
     </>
   );
 }

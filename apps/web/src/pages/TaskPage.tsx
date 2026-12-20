@@ -3,7 +3,9 @@ import { Archive, ArchiveRestore, Circle, CircleCheck, CircleDot, CircleSlash, I
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api, type ChecklistItem, type Priority, type Task, type TaskMessage } from '../api';
-import { Markdown, PriorityLabel, StatusBadge } from '../components/bits';
+import { Markdown, StatusBadge } from '../components/bits';
+import { MarkdownEditor } from '../components/MarkdownEditor';
+import { TaskTextFields } from '../components/TaskTextFields';
 import { fullTime, PRIORITY_LABELS, PRIORITY_ORDER, relativeTime } from '../format';
 
 export function TaskPage() {
@@ -23,7 +25,7 @@ export function TaskPage() {
   });
   const executors = useQuery({ queryKey: ['executors'], queryFn: api.executors });
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<false | 'title' | 'objective'>(false);
 
   const update = useMutation({
     mutationFn: (patch: Parameters<typeof api.updateTask>[1]) => api.updateTask(key, patch),
@@ -75,7 +77,7 @@ export function TaskPage() {
               <Pause size={13} /> Pause
             </button>
           )}
-          <button className="btn" onClick={() => setEditing(true)} disabled={editing}>
+          <button className="btn" onClick={() => setEditing('title')} disabled={!!editing}>
             <Pencil size={13} /> Edit
           </button>
           <button className="btn" onClick={() => update.mutate({ archived: !t.archived })}>
@@ -89,6 +91,7 @@ export function TaskPage() {
             {editing ? (
               <EditForm
                 task={t}
+                focus={editing}
                 busy={update.isPending}
                 error={update.error?.message}
                 onCancel={() => setEditing(false)}
@@ -97,7 +100,13 @@ export function TaskPage() {
             ) : (
               <>
                 {control.error && <div className="form-error">{control.error.message}</div>}
-                <h1 className="task-detail__title">{t.title}</h1>
+                <h1
+                  className="task-detail__title task-detail__editable"
+                  title="Double-click to edit"
+                  onDoubleClick={() => setEditing('title')}
+                >
+                  {t.title}
+                </h1>
                 {t.status === 'blocked' && t.blockedReason && (
                   <div className="notice-banner">
                     <strong>Blocked.</strong> {t.blockedReason}
@@ -105,7 +114,19 @@ export function TaskPage() {
                 )}
                 <section className="task-detail__section">
                   <span className="section-label">Objective</span>
-                  {t.objective ? <Markdown source={t.objective} /> : <span className="faint">No objective yet.</span>}
+                  <div
+                    className="task-detail__editable"
+                    title="Double-click to edit"
+                    onDoubleClick={(e) => {
+                      if (!(e.target as HTMLElement).closest('a')) setEditing('objective');
+                    }}
+                  >
+                    {t.objective ? (
+                      <Markdown source={t.objective} />
+                    ) : (
+                      <span className="faint">No objective yet. Double-click to write one.</span>
+                    )}
+                  </div>
                 </section>
               </>
             )}
@@ -213,6 +234,7 @@ export function TaskPage() {
 
 function EditForm(props: {
   task: Task;
+  focus: 'title' | 'objective';
   busy: boolean;
   error?: string;
   onCancel: () => void;
@@ -220,33 +242,40 @@ function EditForm(props: {
 }) {
   const [title, setTitle] = useState(props.task.title);
   const [objective, setObjective] = useState(props.task.objective);
+  const save = () => {
+    if (!title.trim()) return;
+    // Send only what changed: each change is a timeline entry and an edit forwarded to the executor.
+    const patch: { title?: string; objective?: string } = {};
+    if (title !== props.task.title) patch.title = title;
+    if (objective !== props.task.objective) patch.objective = objective;
+    if (Object.keys(patch).length === 0) props.onCancel();
+    else props.onSave(patch as { title: string; objective: string });
+  };
   return (
     <form
-      className="task-detail__section"
       onSubmit={(e) => {
         e.preventDefault();
-        props.onSave({ title, objective });
+        save();
       }}
     >
       {props.error && <div className="form-error">{props.error}</div>}
-      <label className="field">
-        <span className="field__label">Title</span>
-        <input className="input" value={title} autoFocus onChange={(e) => setTitle(e.target.value)} />
-      </label>
-      <label className="field">
-        <span className="field__label">Objective</span>
-        <textarea
-          className="textarea"
-          style={{ minHeight: 180 }}
-          value={objective}
-          onChange={(e) => setObjective(e.target.value)}
-        />
-      </label>
-      <div className="composer__actions">
+      <TaskTextFields
+        title={title}
+        objective={objective}
+        onTitle={setTitle}
+        onObjective={setObjective}
+        onSubmit={save}
+        onCancel={props.onCancel}
+        autoFocus={props.focus}
+      />
+      <div className="composer__actions" style={{ marginTop: -16, marginBottom: 28 }}>
+        <span className="faint" style={{ marginRight: 'auto', fontSize: 11 }}>
+          Ctrl+Enter to save · Esc to cancel
+        </span>
         <button type="button" className="btn" onClick={props.onCancel}>
           Cancel
         </button>
-        <button type="submit" className="btn btn--primary" disabled={props.busy}>
+        <button type="submit" className="btn btn--primary" disabled={props.busy || !title.trim()}>
           Save
         </button>
       </div>
@@ -371,34 +400,38 @@ function Timeline({ messages }: { messages: TaskMessage[] }) {
 function Composer({ taskKey }: { taskKey: string }) {
   const qc = useQueryClient();
   const [text, setText] = useState('');
+  const [sent, setSent] = useState(0);
   const send = useMutation({
     mutationFn: () => api.comment(taskKey, text),
     onSuccess: () => {
       setText('');
+      setSent((n) => n + 1);
       void qc.invalidateQueries({ queryKey: ['messages', taskKey] });
     },
   });
+  const submit = () => {
+    if (text.trim() && !send.isPending) send.mutate();
+  };
   return (
     <form
       className="composer"
       onSubmit={(e) => {
         e.preventDefault();
-        if (text.trim()) send.mutate();
+        submit();
       }}
     >
       {send.error && <div className="form-error">{send.error.message}</div>}
-      <textarea
-        className="textarea"
-        placeholder="Add a comment. Agents read the owner's comments as instructions."
+      <MarkdownEditor
+        compact
         value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && text.trim()) send.mutate();
-        }}
+        onChange={setText}
+        onSubmit={submit}
+        resetKey={sent}
+        placeholder="Add a comment. Agents read the owner's comments as instructions."
       />
       <div className="composer__actions">
         <span className="faint" style={{ marginRight: 'auto', fontSize: 11 }}>
-          Markdown supported · Ctrl+Enter to send
+          Ctrl+Enter to send
         </span>
         <button type="submit" className="btn btn--primary" disabled={send.isPending || !text.trim()}>
           Comment
