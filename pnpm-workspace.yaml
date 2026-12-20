@@ -3,3 +3,8 @@ packages:
 
 allowBuilds:
   esbuild: true
+
+# Our own protocol package, published by caretaker-cli: no need to wait out
+# pnpm's minimum release age for it. Bump the entry with the pinned version.
+minimumReleaseAgeExclude:
+  - '@hyperwindmill/caretaker-protocol@1.0.0'

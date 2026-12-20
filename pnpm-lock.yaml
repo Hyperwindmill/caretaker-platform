@@ -13,6 +13,9 @@ importers:
       '@hono/node-server':
         specifier: ^2.1.13
         version: 2.1.13(hono@5.0.3)
+      '@hyperwindmill/caretaker-protocol':
+        specifier: 1.0.0
+        version: 1.0.0
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@electric-sql/pglite@0.6.3)(postgres@4.3.0)
@@ -553,6 +556,10 @@ packages:
     engines: {node: '>=20'}
     peerDependencies:
       hono: ^4 || ^5.0.0-0
+
+  '@hyperwindmill/caretaker-protocol@1.0.0':
+    resolution: {integrity: sha512-hhlXt4ltJ/etFCl+4eUsC6rMm0wEliBq/1+bJrbZu/4TPmJANeeGsLIqNrc9etxNl7nMeXQjRquhnvtWQOeUgg==}
+    engines: {node: '>=20'}
 
   '@oxc-project/types@0.163.0':
     resolution: {integrity: sha512-qhrnX/CaAe5hmDfzReWpZifJ7hJ7hfR4ChsDF355GjyoQAJjB2wXy5aFvJqpNCu1sEevUO45REl7JgtF1X+y8w==}
@@ -1451,6 +1458,8 @@ snapshots:
   '@hono/node-server@2.1.13(hono@5.0.3)':
     dependencies:
       hono: 5.0.3
+
+  '@hyperwindmill/caretaker-protocol@1.0.0': {}
 
   '@oxc-project/types@0.163.0': {}
 

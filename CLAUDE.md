@@ -21,10 +21,12 @@ Two rules shape everything:
 pnpm workspace, Node 26, TypeScript, ESM.
 
 - `apps/server` — Hono API + static host for the web build.
-  - `src/protocol/` — the **only** place that spells out protocol v1 shapes
-    (statuses, message types, envelopes). caretaker-cli will publish the
-    protocol as an npm package; this module then becomes a re-export of it.
-    Import protocol types from here, never redeclare them elsewhere.
+  - `src/protocol/` — re-exports `@hyperwindmill/caretaker-protocol` (owned
+    and published by caretaker-cli, pinned to an exact version) and adds only
+    the tracker's own bits. Import protocol types, statuses and rules from
+    here, never from the package directly and never redeclared. After a
+    version bump, `src/protocol/protocol.test.ts` says which enum migration
+    is missing.
   - `src/db/schema.ts` — Drizzle schema. `drizzle/` holds the SQL migrations
     (`pnpm -F @caretaker-platform/server db:generate` after a schema change;
     hand-written SQL goes in a `--custom` migration).
