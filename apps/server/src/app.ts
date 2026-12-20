@@ -18,14 +18,24 @@ import type { LoginChecks, OidcProvider } from './auth/oidc.js';
 import { ServiceError } from './services/errors.js';
 import { createExecutor, listExecutors, revokeExecutor } from './services/executors.js';
 import { listAgents } from './services/agents.js';
-import { createProject, getProject, listProjects, updateProject, type Actor } from './services/projects.js';
+import {
+  createProject,
+  getProject,
+  getProjectView,
+  listProjects,
+  toProjectViews,
+  updateProject,
+  type Actor,
+} from './services/projects.js';
 import { createTask, getTask, listMessages, listTasks, parseStatuses, PRIORITIES, setTaskStatus } from './services/tasks.js';
 import { commentOnTask, editTask } from './services/task_actions.js';
 import { setTaskChecklist } from './services/checklist.js';
 import {
   activateTask,
-  bindProject,
   executorForToken,
+  linkExecutor,
+  setDefaultExecutor,
+  unlinkExecutor,
   ORCHESTRATOR_NAME,
   pauseTask,
   poll,
@@ -87,6 +97,27 @@ async function body<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
     throw new HTTPException(400, { message: z.prettifyError(parsed.error) });
   }
   return parsed.data;
+}
+
+/** Like `body`, for a route whose body may be left out: then it is `{}`. */
+async function optionalBody<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
+  const text = (await c.req.text()).trim();
+  let raw: unknown = {};
+  if (text) {
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      throw new HTTPException(400, { message: 'Body must be JSON' });
+    }
+  }
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) throw new HTTPException(400, { message: z.prettifyError(parsed.error) });
+  return parsed.data;
+}
+
+function uuidParam(value: string): string {
+  if (!z.uuid().safeParse(value).success) throw new HTTPException(404, { message: 'Not found' });
+  return value;
 }
 
 function intParam(value: string | undefined, name: string): number | undefined {
@@ -213,21 +244,34 @@ export function createApp(opts: AppOptions) {
   });
   api.post('/projects', async (c) => {
     const project = await createProject(c.get('db'), actor(c), await body(c, projectCreate));
-    return c.json({ project }, 201);
+    return c.json({ project: (await toProjectViews(c.get('db'), [project]))[0] }, 201);
   });
-  api.put('/projects/:slug/executor', async (c) => {
-    const binding = await body(
-      c,
-      z.object({ executorId: z.string().uuid().nullable(), executorProjectId: z.string().nullable() }),
-    );
-    return c.json({ project: await bindProject(c.get('db'), actor(c), c.req.param('slug'), binding) });
+  // The executors a project's tasks can go to; one of them is the default.
+  api.put('/projects/:slug/executors/:executorId', async (c) => {
+    const link = await body(c, z.object({ executorProjectId: z.string(), default: z.boolean().optional() }));
+    const project = await linkExecutor(c.get('db'), actor(c), c.req.param('slug'), {
+      executorId: uuidParam(c.req.param('executorId')),
+      executorProjectId: link.executorProjectId,
+      makeDefault: link.default,
+    });
+    return c.json({ project });
+  });
+  api.delete('/projects/:slug/executors/:executorId', async (c) =>
+    c.json({
+      project: await unlinkExecutor(c.get('db'), actor(c), c.req.param('slug'), uuidParam(c.req.param('executorId'))),
+    }),
+  );
+  api.put('/projects/:slug/default-executor', async (c) => {
+    const { executorId } = await body(c, z.object({ executorId: z.string().uuid().nullable() }));
+    return c.json({ project: await setDefaultExecutor(c.get('db'), actor(c), c.req.param('slug'), executorId) });
   });
   api.get('/projects/:slug', async (c) =>
-    c.json({ project: await getProject(c.get('db'), c.get('principal').workspaceId, c.req.param('slug')) }),
+    c.json({ project: await getProjectView(c.get('db'), c.get('principal').workspaceId, c.req.param('slug')) }),
   );
-  api.patch('/projects/:slug', async (c) =>
-    c.json({ project: await updateProject(c.get('db'), actor(c), c.req.param('slug'), await body(c, projectPatch)) }),
-  );
+  api.patch('/projects/:slug', async (c) => {
+    await updateProject(c.get('db'), actor(c), c.req.param('slug'), await body(c, projectPatch));
+    return c.json({ project: await getProjectView(c.get('db'), c.get('principal').workspaceId, c.req.param('slug')) });
+  });
 
   const taskQuery = (c: Context<Env>) => ({
     status: parseStatuses(c.req.query('status')),
@@ -256,9 +300,11 @@ export function createApp(opts: AppOptions) {
   api.patch('/tasks/:key', async (c) =>
     c.json({ task: await editTask(c.get('db'), actor(c), c.req.param('key'), await body(c, taskPatch)) }),
   );
-  api.post('/tasks/:key/activate', async (c) =>
-    c.json({ task: await activateTask(c.get('db'), actor(c), c.req.param('key')) }),
-  );
+  api.post('/tasks/:key/activate', async (c) => {
+    // Without an executor, a task not sent yet goes to the project's default.
+    const opts = await optionalBody(c, z.object({ executorId: z.string().uuid().optional() }));
+    return c.json({ task: await activateTask(c.get('db'), actor(c), c.req.param('key'), opts) });
+  });
   api.post('/tasks/:key/pause', async (c) =>
     c.json({ task: await pauseTask(c.get('db'), actor(c), c.req.param('key')) }),
   );

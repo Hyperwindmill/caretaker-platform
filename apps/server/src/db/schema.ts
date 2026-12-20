@@ -202,9 +202,8 @@ export const projects = pgTable(
     maxRunSeconds: integer('max_run_seconds'),
     bootstrapCommands: jsonb('bootstrap_commands').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
     teardownCommands: jsonb('teardown_commands').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
-    /** The executor that serves this project, and the project id it uses there. */
-    executorId: uuid('executor_id').references(() => executors.id, { onDelete: 'set null' }),
-    executorProjectId: text('executor_project_id'),
+    /** Where a task goes when it is activated without naming an executor: one of `project_executors`. */
+    defaultExecutorId: uuid('default_executor_id').references(() => executors.id, { onDelete: 'set null' }),
     defaultAgentId: uuid('default_agent_id').references(() => agents.id, { onDelete: 'set null' }),
     /** High-water mark: task numbers are never reused, even after deletion. */
     nextTaskSeq: integer('next_task_seq').notNull().default(1),
@@ -213,6 +212,30 @@ export const projects = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [uniqueIndex('projects_workspace_slug_idx').on(t.workspaceId, t.slug)],
+);
+
+/**
+ * The executors that can work on a project, each with the project id it uses
+ * there. A task picks one of them when it is activated (the project's
+ * default unless named) and stays on it: in protocol v1 the task also lives
+ * in that executor's store.
+ */
+export const projectExecutors = pgTable(
+  'project_executors',
+  {
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    executorId: uuid('executor_id')
+      .notNull()
+      .references(() => executors.id, { onDelete: 'cascade' }),
+    executorProjectId: text('executor_project_id').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.executorId] })],
 );
 
 export const tasks = pgTable(
@@ -245,6 +268,8 @@ export const tasks = pgTable(
     /** Mirror state: the task on its executor, and the last thread message read. */
     executorId: uuid('executor_id').references(() => executors.id, { onDelete: 'set null' }),
     executorTaskId: text('executor_task_id'),
+    /** The project on the executor the task was sent to; fixed with `executorId` once sent. */
+    executorProjectId: text('executor_project_id'),
     executorCursor: text('executor_cursor'),
     /** Next message number in this task's timeline. */
     nextMessageN: integer('next_message_n').notNull().default(1),

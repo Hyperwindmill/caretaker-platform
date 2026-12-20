@@ -20,7 +20,7 @@ import { and, asc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db, Tx } from '../db/client.js';
 import { inWorkspace } from '../db/client.js';
-import { agents, envelopes, executors, projects, taskMessages, tasks } from '../db/schema.js';
+import { agents, auditLog, envelopes, executors, projectExecutors, projects, taskMessages, tasks } from '../db/schema.js';
 import { sha256 } from '../auth/crypto.js';
 import {
   isBoardExecutor,
@@ -30,8 +30,8 @@ import {
   type RemoteMessage,
   type TaskStatus,
 } from '../protocol/index.js';
-import type { Actor } from './projects.js';
-import { getProject } from './projects.js';
+import type { Actor, ProjectView } from './projects.js';
+import { getProject, getProjectView } from './projects.js';
 import { appendMessage, getTask } from './tasks.js';
 import { badRequest, conflict, notFound, ServiceError } from './errors.js';
 
@@ -208,10 +208,9 @@ async function scheduleSync(tx: Tx, executor: Executor, now: Date) {
       status: tasks.status,
       executorTaskId: tasks.executorTaskId,
       executorCursor: tasks.executorCursor,
-      executorProjectId: projects.executorProjectId,
+      executorProjectId: tasks.executorProjectId,
     })
     .from(tasks)
-    .innerJoin(projects, eq(projects.id, tasks.projectId))
     .where(and(eq(tasks.executorId, executor.id), isNotNull(tasks.executorTaskId), eq(tasks.archived, false)));
 
   const moving = mirrored.filter((t) => t.status !== 'done' && t.status !== 'draft');
@@ -478,78 +477,200 @@ async function mirrorMessage(
 
 // --- Actions from people ------------------------------------------------------------
 
-/** Links a project to the executor that works on it, and to the project id it uses there. */
-export async function bindProject(
-  tx: Db,
-  actor: Actor,
-  slug: string,
-  binding: { executorId: string | null; executorProjectId: string | null },
-) {
-  const project = await getProject(tx, actor.principal.workspaceId, slug);
-  if (binding.executorId) {
-    const [ex] = await tx.select().from(executors).where(eq(executors.id, binding.executorId));
-    if (!ex || ex.revokedAt) throw badRequest('Unknown or revoked executor');
-    if (!binding.executorProjectId || !/^[a-z0-9][a-z0-9-]*$/.test(binding.executorProjectId)) {
-      throw badRequest("executorProjectId must be the executor's project id");
-    }
-  }
-  const [row] = await tx
-    .update(projects)
-    .set({
-      executorId: binding.executorId,
-      executorProjectId: binding.executorId ? binding.executorProjectId : null,
-      updatedAt: new Date(),
-    })
-    .where(eq(projects.id, project.id))
-    .returning();
-  const { auditLog } = await import('../db/schema.js');
+const REMOTE_PROJECT_RE = /^[a-z0-9][a-z0-9-]*$/;
+
+async function auditProject(tx: Db, actor: Actor, slug: string, action: string, before: unknown, after: unknown) {
   await tx.insert(auditLog).values({
     workspaceId: actor.principal.workspaceId,
     actorKind: 'user',
     actorUserId: actor.principal.userId,
     client: actor.client,
-    action: 'project.bind-executor',
+    action,
     targetType: 'project',
     targetId: slug,
-    before: { executorId: project.executorId, executorProjectId: project.executorProjectId },
-    after: { executorId: row.executorId, executorProjectId: row.executorProjectId },
+    before: before as never,
+    after: after as never,
   });
-  return row;
-}
-
-async function executorOf(tx: Db, projectId: string) {
-  const [row] = await tx
-    .select({ project: projects, executor: executors })
-    .from(projects)
-    .leftJoin(executors, eq(executors.id, projects.executorId))
-    .where(eq(projects.id, projectId));
-  if (!row?.executor || !row.project.executorProjectId) {
-    throw conflict('This project has no executor yet: link one from the project page');
-  }
-  if (row.executor.revokedAt) throw conflict('The executor of this project was revoked');
-  return { executor: row.executor, executorProjectId: row.project.executorProjectId };
 }
 
 /**
- * Starts the task on its project's executor: creates it there the first
- * time, reactivates it afterwards. The executor decides planning or active.
+ * Links an executor to a project, with the project id its tasks go to there,
+ * or changes that id. The first executor linked becomes the default; pass
+ * `makeDefault` to make this one the default.
  */
-export async function activateTask(tx: Db, actor: Actor, key: string) {
+export async function linkExecutor(
+  tx: Db,
+  actor: Actor,
+  slug: string,
+  link: { executorId: string; executorProjectId: string; makeDefault?: boolean },
+): Promise<ProjectView> {
+  const project = await getProject(tx, actor.principal.workspaceId, slug);
+  const [ex] = await tx.select().from(executors).where(eq(executors.id, link.executorId));
+  if (!ex || ex.revokedAt) throw badRequest('Unknown or revoked executor');
+  if (!REMOTE_PROJECT_RE.test(link.executorProjectId)) {
+    throw badRequest("executorProjectId must be the executor's project id");
+  }
+  const [before] = await tx
+    .select()
+    .from(projectExecutors)
+    .where(and(eq(projectExecutors.projectId, project.id), eq(projectExecutors.executorId, ex.id)));
+  await tx
+    .insert(projectExecutors)
+    .values({
+      workspaceId: project.workspaceId,
+      projectId: project.id,
+      executorId: ex.id,
+      executorProjectId: link.executorProjectId,
+    })
+    .onConflictDoUpdate({
+      target: [projectExecutors.projectId, projectExecutors.executorId],
+      set: { executorProjectId: link.executorProjectId },
+    });
+  const makeDefault = link.makeDefault || !project.defaultExecutorId;
+  if (makeDefault && project.defaultExecutorId !== ex.id) {
+    await tx.update(projects).set({ defaultExecutorId: ex.id, updatedAt: new Date() }).where(eq(projects.id, project.id));
+  }
+  await auditProject(
+    tx,
+    actor,
+    slug,
+    'project.link-executor',
+    before ? { executorId: ex.id, executorProjectId: before.executorProjectId } : null,
+    { executorId: ex.id, executorProjectId: link.executorProjectId, ...(makeDefault ? { default: true } : {}) },
+  );
+  return getProjectView(tx, actor.principal.workspaceId, slug);
+}
+
+/**
+ * Removes an executor from a project. Tasks already sent there stay on it.
+ * If it was the default, the oldest remaining link becomes the default.
+ */
+export async function unlinkExecutor(tx: Db, actor: Actor, slug: string, executorId: string): Promise<ProjectView> {
+  const project = await getProject(tx, actor.principal.workspaceId, slug);
+  const [removed] = await tx
+    .delete(projectExecutors)
+    .where(and(eq(projectExecutors.projectId, project.id), eq(projectExecutors.executorId, executorId)))
+    .returning();
+  if (!removed) throw notFound('Executor link');
+  if (project.defaultExecutorId === executorId) {
+    const [next] = await tx
+      .select()
+      .from(projectExecutors)
+      .where(eq(projectExecutors.projectId, project.id))
+      .orderBy(asc(projectExecutors.createdAt))
+      .limit(1);
+    await tx
+      .update(projects)
+      .set({ defaultExecutorId: next?.executorId ?? null, updatedAt: new Date() })
+      .where(eq(projects.id, project.id));
+  }
+  await auditProject(
+    tx,
+    actor,
+    slug,
+    'project.unlink-executor',
+    { executorId, executorProjectId: removed.executorProjectId },
+    null,
+  );
+  return getProjectView(tx, actor.principal.workspaceId, slug);
+}
+
+/** Chooses which linked executor a task goes to when none is named. */
+export async function setDefaultExecutor(
+  tx: Db,
+  actor: Actor,
+  slug: string,
+  executorId: string | null,
+): Promise<ProjectView> {
+  const project = await getProject(tx, actor.principal.workspaceId, slug);
+  if (executorId) {
+    const [link] = await tx
+      .select()
+      .from(projectExecutors)
+      .where(and(eq(projectExecutors.projectId, project.id), eq(projectExecutors.executorId, executorId)));
+    if (!link) throw badRequest('That executor is not linked to this project');
+  }
+  if (project.defaultExecutorId !== executorId) {
+    await tx.update(projects).set({ defaultExecutorId: executorId, updatedAt: new Date() }).where(eq(projects.id, project.id));
+    await auditProject(
+      tx,
+      actor,
+      slug,
+      'project.default-executor',
+      { defaultExecutorId: project.defaultExecutorId },
+      { defaultExecutorId: executorId },
+    );
+  }
+  return getProjectView(tx, actor.principal.workspaceId, slug);
+}
+
+/**
+ * The executor a task that is not there yet goes to, and the project id it
+ * uses there: the one named, else the task's earlier choice (a create the
+ * executor refused), else the project's default, else its only executor.
+ */
+async function executorFor(tx: Db, task: typeof tasks.$inferSelect, named: string | undefined) {
+  const links = await tx
+    .select({ link: projectExecutors, executor: executors })
+    .from(projectExecutors)
+    .innerJoin(executors, eq(executors.id, projectExecutors.executorId))
+    .where(eq(projectExecutors.projectId, task.projectId))
+    .orderBy(asc(projectExecutors.createdAt));
+  if (links.length === 0) throw conflict('This project has no executor yet: link one from the project page');
+  const [project] = await tx.select().from(projects).where(eq(projects.id, task.projectId));
+  const wanted =
+    named ?? task.executorId ?? project?.defaultExecutorId ?? (links.length === 1 ? links[0].executor.id : null);
+  if (!wanted) throw conflict('This project has several executors and no default: choose one');
+  const chosen = links.find((l) => l.executor.id === wanted);
+  if (!chosen) throw badRequest('That executor is not linked to this project');
+  if (chosen.executor.revokedAt) throw conflict(`${chosen.executor.name} was revoked`);
+  return { executor: chosen.executor, executorProjectId: chosen.link.executorProjectId };
+}
+
+/**
+ * Starts the task on an executor: creates it there the first time, on the
+ * executor named or the project's default, and reactivates it afterwards.
+ * Once created there, a task stays on that executor (protocol v1: it lives
+ * in that executor's store too). The executor decides planning or active.
+ */
+export async function activateTask(tx: Db, actor: Actor, key: string, opts: { executorId?: string } = {}) {
   const task = await getTask(tx, actor.principal.workspaceId, key);
   if (task.status === 'done') throw conflict('The task is done');
-  const { executor, executorProjectId } = await executorOf(tx, task.projectId);
   const t = tx as unknown as Tx;
-  if (await hasPending(t, executor.id, 'create-task', task.id)) throw conflict('Already starting on the executor');
-  if (!task.executorTaskId) {
+  if (task.executorId && (await hasPending(t, task.executorId, 'create-task', task.id))) {
+    throw conflict('Already starting on the executor');
+  }
+  let executor: Executor;
+  if (task.executorTaskId && task.executorId) {
+    const [row] = await tx.select().from(executors).where(eq(executors.id, task.executorId));
+    if (!row) throw notFound('Executor');
+    if (opts.executorId && opts.executorId !== row.id) {
+      throw conflict(`The task already lives on ${row.name} and stays there`);
+    }
+    if (row.revokedAt) throw conflict(`${row.name} was revoked`);
+    executor = row;
+    await enqueue(t, executor, {
+      purpose: 'set-status',
+      taskId: task.id,
+      method: 'POST',
+      path: `/api/tasks/${encodeURIComponent(task.executorTaskId)}/status`,
+      body: { status: 'active' },
+    });
+  } else {
+    const chosen = await executorFor(tx, task, opts.executorId);
+    executor = chosen.executor;
     const agentName = task.assigneeAgentId
       ? (await tx.select({ n: agents.executorAgent }).from(agents).where(eq(agents.id, task.assigneeAgentId)))[0]?.n
       : null;
-    await tx.update(tasks).set({ executorId: executor.id }).where(eq(tasks.id, task.id));
+    await tx
+      .update(tasks)
+      .set({ executorId: executor.id, executorProjectId: chosen.executorProjectId })
+      .where(eq(tasks.id, task.id));
     await enqueue(t, executor, {
       purpose: 'create-task',
       taskId: task.id,
       method: 'POST',
-      path: `/api/projects/${encodeURIComponent(executorProjectId)}/tasks`,
+      path: `/api/projects/${encodeURIComponent(chosen.executorProjectId)}/tasks`,
       body: {
         title: task.title,
         objective: task.objective,
@@ -558,14 +679,6 @@ export async function activateTask(tx: Db, actor: Actor, key: string) {
         ...(task.checklist.length ? { checklist: task.checklist.map(({ text, status }) => ({ text, status })) } : {}),
         ...(agentName ? { agentId: agentName } : {}),
       },
-    });
-  } else {
-    await enqueue(t, executor, {
-      purpose: 'set-status',
-      taskId: task.id,
-      method: 'POST',
-      path: `/api/tasks/${encodeURIComponent(task.executorTaskId)}/status`,
-      body: { status: 'active' },
     });
   }
   await appendMessage(t, task, {

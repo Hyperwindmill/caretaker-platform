@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gt, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { Db, Tx } from '../db/client.js';
-import { agents, projects, taskMessages, tasks, users } from '../db/schema.js';
+import { agents, executors, projects, taskMessages, tasks, users } from '../db/schema.js';
 import { TASK_STATUSES, type TaskMessageType, type TaskStatus } from '../protocol/index.js';
 import type { Actor } from './projects.js';
 import { getProject } from './projects.js';
@@ -42,6 +42,8 @@ export interface TaskView extends Task {
   projectName: string;
   assigneeAgentName: string | null;
   assigneeUserName: string | null;
+  /** The executor the task was sent to, if any. */
+  executorName: string | null;
 }
 
 const taskViewColumns = {
@@ -50,6 +52,7 @@ const taskViewColumns = {
   projectName: projects.name,
   assigneeAgentName: agents.name,
   assigneeUserName: users.name,
+  executorName: executors.name,
 };
 
 function toView(row: {
@@ -58,6 +61,7 @@ function toView(row: {
   projectName: string;
   assigneeAgentName: string | null;
   assigneeUserName: string | null;
+  executorName: string | null;
 }): TaskView {
   const { task, ...rest } = row;
   return { ...task, ...rest };
@@ -105,6 +109,7 @@ export async function listTasks(db: Db, workspaceId: string, filter: TaskFilter 
     .innerJoin(projects, eq(projects.id, tasks.projectId))
     .leftJoin(agents, eq(agents.id, tasks.assigneeAgentId))
     .leftJoin(users, eq(users.id, tasks.assigneeUserId))
+    .leftJoin(executors, eq(executors.id, tasks.executorId))
     .where(and(...conds))
     .orderBy(desc(tasks.updatedAt))
     .limit(Math.min(filter.limit ?? 500, 500));
@@ -118,6 +123,7 @@ export async function getTask(db: Db, workspaceId: string, key: string): Promise
     .innerJoin(projects, eq(projects.id, tasks.projectId))
     .leftJoin(agents, eq(agents.id, tasks.assigneeAgentId))
     .leftJoin(users, eq(users.id, tasks.assigneeUserId))
+    .leftJoin(executors, eq(executors.id, tasks.executorId))
     .where(and(eq(tasks.workspaceId, workspaceId), eq(tasks.key, key)));
   if (!row) throw notFound(`Task ${key}`);
   return toView(row);

@@ -21,9 +21,10 @@ export interface Project {
   planningEnabled: boolean;
   reviewEnabled: boolean;
   sddEnabled: boolean;
-  executorId: string | null;
-  /** The project id on the executor. */
-  executorProjectId: string | null;
+  /** The executors this project's tasks can go to, oldest first, each with its project id there. */
+  executors: { executorId: string; executorProjectId: string }[];
+  /** Where a task goes when it is activated without choosing: one of `executors`. */
+  defaultExecutorId: string | null;
   nextTaskSeq: number;
   archived: boolean;
   createdAt: string;
@@ -52,7 +53,11 @@ export interface Task {
   branch: string | null;
   pullRequestUrl: string | null;
   blockedReason: string | null;
+  /** The executor the task was sent to; it stays there. */
   executorId: string | null;
+  executorName: string | null;
+  /** The project on that executor the task was created in. */
+  executorProjectId: string | null;
   /** The task id on the executor, once it was started there. */
   executorTaskId: string | null;
   projectSlug: string;
@@ -172,7 +177,9 @@ export const api = {
   ) => request<{ task: Task }>('POST', `/projects/${project}/tasks`, input).then((r) => r.task),
   updateTask: (key: string, patch: Partial<Pick<Task, 'title' | 'objective' | 'priority' | 'labels' | 'assigneeAgentId' | 'archived'>>) =>
     request<{ task: Task }>('PATCH', `/tasks/${key}`, patch).then((r) => r.task),
-  activate: (key: string) => request<{ task: Task }>('POST', `/tasks/${key}/activate`).then((r) => r.task),
+  /** Without an executor, a task not sent yet goes to its project's default. */
+  activate: (key: string, executorId?: string) =>
+    request<{ task: Task }>('POST', `/tasks/${key}/activate`, executorId ? { executorId } : {}).then((r) => r.task),
   pause: (key: string) => request<{ task: Task }>('POST', `/tasks/${key}/pause`).then((r) => r.task),
   /** Only for a task that is not on an executor: there the executor owns the status. */
   setStatus: (key: string, status: TaskStatus) =>
@@ -180,10 +187,14 @@ export const api = {
   /** Only for a task that is not on an executor. Items with an id keep it; the rest are added. */
   setChecklist: (key: string, checklist: { id?: string; text: string; status?: ChecklistItem['status'] }[]) =>
     request<{ task: Task }>('PUT', `/tasks/${key}/checklist`, { checklist }).then((r) => r.task),
-  bindProject: (slug: string, executorId: string | null, executorProjectId: string | null) =>
-    request<{ project: Project }>('PUT', `/projects/${slug}/executor`, { executorId, executorProjectId }).then(
+  linkExecutor: (slug: string, executorId: string, executorProjectId: string) =>
+    request<{ project: Project }>('PUT', `/projects/${slug}/executors/${executorId}`, { executorProjectId }).then(
       (r) => r.project,
     ),
+  unlinkExecutor: (slug: string, executorId: string) =>
+    request<{ project: Project }>('DELETE', `/projects/${slug}/executors/${executorId}`).then((r) => r.project),
+  setDefaultExecutor: (slug: string, executorId: string | null) =>
+    request<{ project: Project }>('PUT', `/projects/${slug}/default-executor`, { executorId }).then((r) => r.project),
   messages: (key: string) =>
     request<{ messages: TaskMessage[] }>('GET', `/tasks/${key}/messages?limit=500`).then((r) => r.messages),
   comment: (key: string, content: string) =>

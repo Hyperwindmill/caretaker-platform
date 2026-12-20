@@ -1,6 +1,6 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { createApp, SESSION_COOKIE } from './app.js';
 import type { Db } from './db/client.js';
 import { envelopes, executors } from './db/schema.js';
@@ -96,11 +96,12 @@ describe('orchestrator protocol v1', () => {
     await web('POST', '/api/projects/api/tasks', { title: 'Add CSV export', objective: 'Export tasks' });
     assert.equal((await web('POST', '/api/tasks/api-1/activate')).status, 409);
     assert.equal(
-      (await web('PUT', '/api/projects/api/executor', { executorId, executorProjectId: '../etc' })).status,
+      (await web('PUT', `/api/projects/api/executors/${executorId}`, { executorProjectId: '../etc' })).status,
       400,
     );
-    const bound = await web('PUT', '/api/projects/api/executor', { executorId, executorProjectId: 'acme' });
-    assert.equal(bound.json.project.executorProjectId, 'acme');
+    const bound = await web('PUT', `/api/projects/api/executors/${executorId}`, { executorProjectId: 'acme' });
+    assert.deepEqual(bound.json.project.executors, [{ executorId, executorProjectId: 'acme' }]);
+    assert.equal(bound.json.project.defaultExecutorId, executorId, 'the first executor linked is the default');
     // A checklist written before the task leaves goes with it.
     const list = await web('PUT', '/api/tasks/api-1/checklist', {
       checklist: [{ text: 'Pick the columns' }, { text: 'Write the endpoint', status: 'in_progress' }],
@@ -248,6 +249,53 @@ describe('orchestrator protocol v1', () => {
     await pollWith([{ id: pause.id, status: 403, body: { error: 'Rejected by the user' } }]);
     const tl = await web('GET', '/api/tasks/api-1/messages');
     assert.ok(tl.json.messages.some((m: any) => /owner rejected it/.test(m.content)));
+  });
+
+  it('lets each task choose among several executors, and keeps it there', async () => {
+    const second = await web('POST', '/api/executors', { name: 'Build server' });
+    const otherId = second.json.executor.id;
+    await web('POST', '/api/projects/api/tasks', { title: 'Nightly report' });
+    await web('POST', '/api/projects/api/tasks', { title: 'Docs' });
+    // Not linked yet: refused.
+    assert.equal((await web('POST', '/api/tasks/api-2/activate', { executorId: otherId })).status, 400);
+    const linked = await web('PUT', `/api/projects/api/executors/${otherId}`, { executorProjectId: 'ops' });
+    assert.equal(linked.json.project.executors.length, 2);
+    assert.equal(linked.json.project.defaultExecutorId, executorId, 'adding one keeps the default');
+
+    const chosen = await web('POST', '/api/tasks/api-2/activate', { executorId: otherId });
+    assert.equal(chosen.status, 200);
+    assert.equal(chosen.json.task.executorId, otherId);
+    assert.equal(chosen.json.task.executorName, 'Build server');
+    const [create] = await db
+      .select()
+      .from(envelopes)
+      .where(and(eq(envelopes.executorId, otherId), eq(envelopes.purpose, 'create-task')));
+    assert.equal(create.path, '/api/projects/ops/tasks');
+
+    // Without a choice, the default.
+    const byDefault = await web('POST', '/api/tasks/api-3/activate');
+    assert.equal(byDefault.json.task.executorId, executorId);
+    const [onFirst] = await db
+      .select()
+      .from(envelopes)
+      .where(and(eq(envelopes.executorId, executorId), eq(envelopes.purpose, 'create-task'), eq(envelopes.state, 'queued')));
+    assert.equal(onFirst.path, '/api/projects/acme/tasks');
+
+    // A task created on an executor stays there.
+    assert.equal((await web('POST', '/api/tasks/api-1/activate', { executorId: otherId })).status, 409);
+
+    // The default moves; removing it hands the default to the one left.
+    const moved = await web('PUT', '/api/projects/api/default-executor', { executorId: otherId });
+    assert.equal(moved.json.project.defaultExecutorId, otherId);
+    assert.equal((await web('PUT', '/api/projects/api/default-executor', { executorId: INSTANCE })).status, 400);
+    const removed = await web('DELETE', `/api/projects/api/executors/${otherId}`);
+    assert.deepEqual(removed.json.project.executors, [{ executorId, executorProjectId: 'acme' }]);
+    assert.equal(removed.json.project.defaultExecutorId, executorId);
+    assert.equal((await web('DELETE', `/api/projects/api/executors/${otherId}`)).status, 404);
+    // Its task keeps its executor and the project it lives in there.
+    const kept = await web('GET', '/api/tasks/api-2');
+    assert.equal(kept.json.task.executorId, otherId);
+    assert.equal(kept.json.task.executorProjectId, 'ops');
   });
 
   it('ignores results for unknown ids and other executors', async () => {
