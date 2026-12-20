@@ -1,0 +1,394 @@
+import { readFileSync } from 'node:fs';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { z } from 'zod';
+import { inWorkspace, type Db } from '../db/client.js';
+import { TASK_STATUS_VALUES } from '../protocol/index.js';
+import { AGENT_ROLES, createAgent, deleteAgent, getAgent, listAgents, updateAgent } from '../services/agents.js';
+import { ServiceError, badRequest, notFound } from '../services/errors.js';
+import { listExecutors } from '../services/executors.js';
+import { activateTask, bindProject, pauseTask } from '../services/orchestrator.js';
+import { createProject, getProject, listProjects, updateProject, type Actor } from '../services/projects.js';
+import { commentOnTask, editTask } from '../services/task_actions.js';
+import { createTask, getTask, listMessages, listTasks, PRIORITIES, type TaskView } from '../services/tasks.js';
+import { principalForToken } from '../services/tokens.js';
+
+const VERSION: string = (() => {
+  try {
+    return JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
+  } catch {
+    return '0.0.0';
+  }
+})();
+
+const INSTRUCTIONS = `Caretaker Platform is a team tracker. Projects hold tasks (keys like "web-12").
+A task is worked on by an executor (a caretaker instance) once its project is linked to one and the task is activated:
+from then on its status, checklist and branch come from the executor, and comments and title or objective edits are passed on to it.
+The tracker itself runs nothing. Agents, projects and their executor link are configured here.`;
+
+/** What a model needs of a task, without the tracker's bookkeeping. */
+function taskOut(t: TaskView) {
+  return {
+    key: t.key,
+    project: t.projectSlug,
+    title: t.title,
+    objective: t.objective,
+    status: t.status,
+    priority: t.priority,
+    labels: t.labels,
+    assignee: t.assigneeAgentName ?? t.assigneeUserName ?? null,
+    checklist: t.checklist,
+    branch: t.branch,
+    pullRequestUrl: t.pullRequestUrl,
+    blockedReason: t.blockedReason,
+    onExecutor: t.executorTaskId,
+    archived: t.archived,
+    createdAt: t.createdAt,
+    updatedAt: t.updatedAt,
+  };
+}
+
+function ok(value: unknown): CallToolResult {
+  return { content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] };
+}
+
+type Ctx = { db: Db; actor: Actor; workspaceId: string };
+
+/**
+ * One MCP server per request (stateless): the token names the person, every
+ * tool call runs in its own transaction confined to their workspace, and
+ * every change is recorded with the client `mcp:<token name>`.
+ */
+function buildServer(db: Db, actor: Actor): McpServer {
+  const server = new McpServer({ name: 'caretaker-platform', version: VERSION }, { instructions: INSTRUCTIONS });
+  const workspaceId = actor.principal.workspaceId;
+
+  const tool = <S extends z.ZodRawShape>(
+    name: string,
+    description: string,
+    shape: S,
+    run: (args: z.infer<z.ZodObject<S>>, ctx: Ctx) => Promise<unknown>,
+    hints: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean } = {},
+  ) => {
+    server.registerTool(
+      name,
+      { description, inputSchema: shape, annotations: { openWorldHint: false, ...hints } },
+      // The SDK types the callback from the shape; the cast keeps this helper generic.
+      (async (args: z.infer<z.ZodObject<S>>) => {
+        try {
+          const value = await inWorkspace(db, workspaceId, (tx) =>
+            run(args, { db: tx as unknown as Db, actor, workspaceId }),
+          );
+          return ok(value);
+        } catch (err) {
+          if (err instanceof ServiceError) return { isError: true, content: [{ type: 'text', text: err.message }] };
+          throw err;
+        }
+      }) as never,
+    );
+  };
+  const read = { readOnlyHint: true };
+
+  const agentId = async (ctx: Ctx, ref: string | null | undefined) =>
+    ref === undefined ? undefined : ref === null || ref === '' ? null : (await getAgent(ctx.db, ctx.workspaceId, ref)).id;
+
+  // --- Projects -------------------------------------------------------------
+
+  tool(
+    'project_list',
+    'List the projects, with their executor link.',
+    { include_archived: z.boolean().optional() },
+    async (a, ctx) => listProjects(ctx.db, ctx.workspaceId, a.include_archived),
+    read,
+  );
+  tool(
+    'project_get',
+    'One project by slug.',
+    { project: z.string().describe('Project slug') },
+    async (a, ctx) => getProject(ctx.db, ctx.workspaceId, a.project),
+    read,
+  );
+  tool(
+    'project_create',
+    'Create a project. The slug is permanent and prefixes its task keys.',
+    {
+      slug: z.string().describe('Lowercase letters, digits and dashes, starting with a letter'),
+      name: z.string(),
+      description: z.string().optional(),
+      repository_url: z.string().optional(),
+      default_branch: z.string().optional(),
+    },
+    async (a, ctx) =>
+      createProject(ctx.db, ctx.actor, {
+        slug: a.slug,
+        name: a.name,
+        description: a.description,
+        repositoryUrl: a.repository_url,
+        defaultBranch: a.default_branch,
+      }),
+  );
+  tool(
+    'project_update',
+    'Change a project. Only the fields given change; null clears one.',
+    {
+      project: z.string().describe('Project slug'),
+      name: z.string().optional(),
+      description: z.string().nullable().optional(),
+      repository_url: z.string().nullable().optional(),
+      default_branch: z.string().nullable().optional(),
+      archived: z.boolean().optional(),
+    },
+    async (a, ctx) =>
+      updateProject(ctx.db, ctx.actor, a.project, {
+        name: a.name,
+        description: a.description,
+        repositoryUrl: a.repository_url,
+        defaultBranch: a.default_branch,
+        archived: a.archived,
+      }),
+  );
+  tool(
+    'project_link_executor',
+    "Link a project to an executor and to the executor's project its tasks go to (see executor_list for both). Pass executor null to unlink.",
+    {
+      project: z.string().describe('Project slug'),
+      executor: z.string().nullable().describe('Executor id or name, or null'),
+      executor_project: z.string().optional().describe("The project id on the executor (from executor_list's remoteProjects)"),
+    },
+    async (a, ctx) => {
+      let executorId: string | null = null;
+      if (a.executor) {
+        const all = await listExecutors(ctx.db, ctx.workspaceId);
+        const ex =
+          all.find((e) => e.id === a.executor) ??
+          all.find((e) => !e.revokedAt && e.name.toLowerCase() === a.executor!.toLowerCase());
+        if (!ex) throw notFound(`Executor ${a.executor}`);
+        executorId = ex.id;
+        if (!a.executor_project) throw badRequest('executor_project is required to link an executor');
+      }
+      return bindProject(ctx.db, ctx.actor, a.project, {
+        executorId,
+        executorProjectId: executorId ? a.executor_project! : null,
+      });
+    },
+  );
+
+  // --- Tasks ----------------------------------------------------------------
+
+  tool(
+    'task_list',
+    'List tasks, newest activity first. Archived tasks are left out unless asked.',
+    {
+      project: z.string().optional().describe('Project slug'),
+      status: z.array(z.enum(TASK_STATUS_VALUES)).optional(),
+      assignee: z.string().optional().describe('Agent id or name'),
+      query: z.string().optional().describe('Text in the title, or a task key'),
+      include_archived: z.boolean().optional(),
+      limit: z.number().int().min(1).max(200).optional(),
+    },
+    async (a, ctx) => {
+      if (a.project) await getProject(ctx.db, ctx.workspaceId, a.project);
+      const tasks = await listTasks(ctx.db, ctx.workspaceId, {
+        projectSlug: a.project,
+        status: a.status,
+        assigneeAgentId: a.assignee ? (await getAgent(ctx.db, ctx.workspaceId, a.assignee)).id : undefined,
+        q: a.query,
+        includeArchived: a.include_archived,
+        limit: a.limit ?? 50,
+      });
+      return tasks.map(taskOut);
+    },
+    read,
+  );
+  tool(
+    'task_get',
+    'One task by key, with its checklist.',
+    { key: z.string() },
+    async (a, ctx) => taskOut(await getTask(ctx.db, ctx.workspaceId, a.key)),
+    read,
+  );
+  tool(
+    'task_messages',
+    "A task's timeline, oldest first: comments, the executor's plans, reviews and notes, and system events. Page with after (the last n you read).",
+    {
+      key: z.string(),
+      after: z.number().int().min(0).optional(),
+      limit: z.number().int().min(1).max(200).optional(),
+    },
+    async (a, ctx) => {
+      const messages = await listMessages(ctx.db, ctx.workspaceId, a.key, { after: a.after, limit: a.limit ?? 50 });
+      return messages.map((m) => ({
+        n: m.n,
+        type: m.type,
+        author: m.authorLabel ?? m.authorKind,
+        content: m.content,
+        createdAt: m.createdAt,
+      }));
+    },
+    read,
+  );
+  tool(
+    'task_create',
+    'Create a task in a project. With start, it is also sent to the project\'s executor to be worked on.',
+    {
+      project: z.string().describe('Project slug'),
+      title: z.string(),
+      objective: z.string().optional().describe('What done looks like, in Markdown'),
+      priority: z.enum(PRIORITIES).optional(),
+      labels: z.array(z.string()).optional(),
+      assignee: z.string().optional().describe('Agent id or name'),
+      start: z.boolean().optional(),
+    },
+    async (a, ctx) => {
+      const task = await createTask(ctx.db, ctx.actor, a.project, {
+        title: a.title,
+        objective: a.objective,
+        priority: a.priority,
+        labels: a.labels,
+        assigneeAgentId: await agentId(ctx, a.assignee),
+      });
+      return taskOut(a.start ? await activateTask(ctx.db, ctx.actor, task.key) : task);
+    },
+  );
+  tool(
+    'task_update',
+    "Change a task's title, objective, priority, labels, assignee or archived flag. Status, checklist and branch belong to the executor.",
+    {
+      key: z.string(),
+      title: z.string().optional(),
+      objective: z.string().optional(),
+      priority: z.enum(PRIORITIES).optional(),
+      labels: z.array(z.string()).optional(),
+      assignee: z.string().nullable().optional().describe('Agent id or name, or null to unassign'),
+      archived: z.boolean().optional(),
+    },
+    async (a, ctx) =>
+      taskOut(
+        await editTask(ctx.db, ctx.actor, a.key, {
+          title: a.title,
+          objective: a.objective,
+          priority: a.priority,
+          labels: a.labels,
+          assigneeAgentId: await agentId(ctx, a.assignee),
+          archived: a.archived,
+        }),
+      ),
+  );
+  tool(
+    'task_comment',
+    "Add a comment to a task. On a task that lives on an executor, the executor's agents read it as the owner's instructions.",
+    { key: z.string(), content: z.string().describe('Markdown') },
+    async (a, ctx) => {
+      const m = await commentOnTask(ctx.db, ctx.actor, a.key, a.content);
+      return { n: m.n, createdAt: m.createdAt };
+    },
+  );
+  tool(
+    'task_activate',
+    "Start a task on its project's executor, or resume a paused or blocked one.",
+    { key: z.string() },
+    async (a, ctx) => taskOut(await activateTask(ctx.db, ctx.actor, a.key)),
+  );
+  tool(
+    'task_pause',
+    'Pause a task on its executor.',
+    { key: z.string() },
+    async (a, ctx) => taskOut(await pauseTask(ctx.db, ctx.actor, a.key)),
+  );
+
+  // --- Agents and executors -------------------------------------------------
+
+  tool('agent_list', 'List the agents tasks can be assigned to.', {}, async (_a, ctx) => listAgents(ctx.db, ctx.workspaceId), read);
+  const agentShape = {
+    runner: z.string().nullable().optional().describe('What runs it on the executor, e.g. claude-code or caretaker'),
+    model: z.string().nullable().optional(),
+    instructions: z.string().nullable().optional(),
+    default_role: z.enum(AGENT_ROLES).nullable().optional(),
+    executor_agent: z
+      .string()
+      .nullable()
+      .optional()
+      .describe("The agent's id on the executor: tasks assigned to this agent ask for it there"),
+  };
+  tool(
+    'agent_create',
+    'Add an agent.',
+    { name: z.string(), ...agentShape },
+    async (a, ctx) =>
+      createAgent(ctx.db, ctx.actor, {
+        name: a.name,
+        runner: a.runner,
+        model: a.model,
+        instructions: a.instructions,
+        defaultRole: a.default_role,
+        executorAgent: a.executor_agent,
+      }),
+  );
+  tool(
+    'agent_update',
+    'Change an agent. Only the fields given change; null clears one.',
+    { agent: z.string().describe('Agent id or name'), name: z.string().optional(), ...agentShape },
+    async (a, ctx) =>
+      updateAgent(ctx.db, ctx.actor, a.agent, {
+        name: a.name,
+        runner: a.runner,
+        model: a.model,
+        instructions: a.instructions,
+        defaultRole: a.default_role,
+        executorAgent: a.executor_agent,
+      }),
+  );
+  tool(
+    'agent_delete',
+    'Delete an agent. Its tasks and projects stay, unassigned.',
+    { agent: z.string().describe('Agent id or name') },
+    async (a, ctx) => {
+      const gone = await deleteAgent(ctx.db, ctx.actor, a.agent);
+      return { deleted: gone.name };
+    },
+    { destructiveHint: true },
+  );
+  tool(
+    'executor_list',
+    'List the executors, whether they are online, and the projects each one reported. Executors and their tokens are created in the web interface only.',
+    {},
+    async (_a, ctx) =>
+      (await listExecutors(ctx.db, ctx.workspaceId)).map((e) => ({
+        id: e.id,
+        name: e.name,
+        kind: e.kind,
+        online: e.online,
+        revoked: !!e.revokedAt,
+        instance: e.instanceName,
+        version: e.version,
+        lastSeenAt: e.lastSeenAt,
+        remoteProjects: e.remoteProjects,
+      })),
+    read,
+  );
+
+  return server;
+}
+
+/** The `/mcp` endpoint: Streamable HTTP, stateless, JSON responses, personal token. */
+export async function handleMcp(db: Db, request: Request): Promise<Response> {
+  const found = await principalForToken(db, request.headers.get('authorization') ?? undefined);
+  if (!found) {
+    return Response.json(
+      { error: 'A personal token is required: create one in the web interface, under Access tokens.' },
+      { status: 401, headers: { 'WWW-Authenticate': 'Bearer' } },
+    );
+  }
+  const server = buildServer(db, { principal: found.principal, client: `mcp:${found.tokenName}` });
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+    enableJsonResponse: true,
+  });
+  await server.connect(transport);
+  try {
+    return await transport.handleRequest(request);
+  } finally {
+    await server.close();
+  }
+}

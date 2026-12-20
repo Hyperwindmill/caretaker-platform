@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Bot, FolderKanban, ListTodo, LogOut, Plus, Server } from 'lucide-react';
+import { Bot, FolderKanban, KeyRound, ListTodo, LogOut, Plus, Server } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { NavLink } from 'react-router';
 import { api, type User } from '../api';
@@ -67,6 +67,9 @@ export function Layout({ user, children }: { user: User; children: ReactNode }) 
           </NavLink>
           <NavLink to="/agents" className="nav-link">
             <Bot size={16} /> Agents
+          </NavLink>
+          <NavLink to="/tokens" className="nav-link">
+            <KeyRound size={16} /> Access tokens
           </NavLink>
         </div>
 

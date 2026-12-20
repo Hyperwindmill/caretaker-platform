@@ -16,34 +16,23 @@ import {
 } from './services/auth.js';
 import type { LoginChecks, OidcProvider } from './auth/oidc.js';
 import { ServiceError } from './services/errors.js';
-import {
-  createExecutor,
-  listAgents,
-  listExecutors,
-  revokeExecutor,
-} from './services/executors.js';
+import { createExecutor, listExecutors, revokeExecutor } from './services/executors.js';
+import { listAgents } from './services/agents.js';
 import { createProject, getProject, listProjects, updateProject, type Actor } from './services/projects.js';
-import {
-  addComment,
-  createTask,
-  getTask,
-  listMessages,
-  listTasks,
-  parseStatuses,
-  PRIORITIES,
-  updateTask,
-} from './services/tasks.js';
+import { createTask, getTask, listMessages, listTasks, parseStatuses, PRIORITIES } from './services/tasks.js';
+import { commentOnTask, editTask } from './services/task_actions.js';
 import {
   activateTask,
   bindProject,
   executorForToken,
-  forwardToExecutor,
   ORCHESTRATOR_NAME,
   pauseTask,
   poll,
   register,
 } from './services/orchestrator.js';
 import { PROTOCOL_VERSION } from './protocol/index.js';
+import { createPersonalToken, listPersonalTokens, revokePersonalToken } from './services/tokens.js';
+import { handleMcp } from './mcp/server.js';
 
 export const SESSION_COOKIE = 'ct_session';
 const LOGIN_COOKIE = 'ct_login';
@@ -263,17 +252,9 @@ export function createApp(opts: AppOptions) {
   api.get('/tasks/:key', async (c) =>
     c.json({ task: await getTask(c.get('db'), c.get('principal').workspaceId, c.req.param('key')) }),
   );
-  api.patch('/tasks/:key', async (c) => {
-    const patch = await body(c, taskPatch);
-    const db = c.get('db');
-    const before = await getTask(db, c.get('principal').workspaceId, c.req.param('key'));
-    const task = await updateTask(db, actor(c), c.req.param('key'), patch);
-    const details: { title?: string; objective?: string } = {};
-    if (task.title !== before.title) details.title = task.title;
-    if (task.objective !== before.objective) details.objective = task.objective;
-    if (Object.keys(details).length) await forwardToExecutor(db, task, details);
-    return c.json({ task });
-  });
+  api.patch('/tasks/:key', async (c) =>
+    c.json({ task: await editTask(c.get('db'), actor(c), c.req.param('key'), await body(c, taskPatch)) }),
+  );
   api.post('/tasks/:key/activate', async (c) =>
     c.json({ task: await activateTask(c.get('db'), actor(c), c.req.param('key')) }),
   );
@@ -289,12 +270,7 @@ export function createApp(opts: AppOptions) {
   });
   api.post('/tasks/:key/messages', async (c) => {
     const { content } = await body(c, z.object({ content: z.string() }));
-    const db = c.get('db');
-    const task = await getTask(db, c.get('principal').workspaceId, c.req.param('key'));
-    const forwarded = !!task.executorTaskId;
-    const message = await addComment(db, actor(c), task.key, content, { forwarded });
-    if (forwarded) await forwardToExecutor(db, task, { comment: content });
-    return c.json({ message }, 201);
+    return c.json({ message: await commentOnTask(c.get('db'), actor(c), c.req.param('key'), content) }, 201);
   });
 
   api.get('/agents', async (c) => c.json({ agents: await listAgents(c.get('db'), c.get('principal').workspaceId) }));
@@ -309,6 +285,16 @@ export function createApp(opts: AppOptions) {
   });
   api.post('/executors/:id/revoke', async (c) =>
     c.json({ executor: await revokeExecutor(c.get('db'), actor(c), c.req.param('id')) }),
+  );
+
+  api.get('/tokens', async (c) => c.json({ tokens: await listPersonalTokens(c.get('db'), c.get('principal')) }));
+  api.post('/tokens', async (c) => {
+    const { name } = await body(c, z.object({ name: z.string() }));
+    const created = await createPersonalToken(c.get('db'), actor(c), name);
+    return c.json({ ...created, mcpUrl: `${opts.publicUrl}/mcp` }, 201);
+  });
+  api.post('/tokens/:id/revoke', async (c) =>
+    c.json({ token: await revokePersonalToken(c.get('db'), actor(c), c.req.param('id')) }),
   );
 
   app.route('/api', api);
@@ -350,6 +336,9 @@ export function createApp(opts: AppOptions) {
   });
   app.route('/orchestrator/v1', orch);
   app.all('/orchestrator/*', (c) => c.json({ error: 'Not found' }, 404));
+
+  // --- MCP server (personal token; see mcp/server.ts) -----------------------
+  app.all('/mcp', (c) => handleMcp(db, c.req.raw));
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 
   // --- Web app ----------------------------------------------------------------

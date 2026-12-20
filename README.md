@@ -18,8 +18,8 @@ reviewed. The tracker shows who did what, what was checked and where it stands.
 - **Opinionated, not configurable to death.** Caretaker's task states and its
   plan → develop → review cycle, instead of a workflow editor.
 
-> Status: early development. Projects, tasks, the timeline, sign-in and the
-> orchestrator that hands tasks to caretaker work; the MCP server is next.
+> Status: early development. Projects, tasks, the timeline, sign-in, the
+> orchestrator that hands tasks to caretaker and the MCP server work.
 
 ## Run it
 
@@ -80,6 +80,28 @@ tracker never opens a connection to it.
    reviews it with its own agents; status, checklist, branch and every cycle
    come back to the task's timeline. Comments and title or objective edits go
    to caretaker; **Pause** stops it there.
+
+## Connect an MCP client
+
+The tracker is an MCP server at `<PUBLIC_URL>/mcp` (Streamable HTTP). Agents,
+projects and their executor link are configured through it, and it reads and
+changes tasks like the web interface does.
+
+1. In the tracker, **Access tokens → New token**. The token acts as you and is
+   shown once; every change it makes is recorded under its name.
+2. Add the server to your client. For Claude Code:
+
+   ```bash
+   claude mcp add --transport http caretaker http://localhost:9090/mcp \
+     --header "Authorization: Bearer ctp_…"
+   ```
+
+Tools: `project_list`, `project_get`, `project_create`, `project_update`,
+`project_link_executor`, `task_list`, `task_get`, `task_messages`,
+`task_create`, `task_update`, `task_comment`, `task_activate`, `task_pause`,
+`agent_list`, `agent_create`, `agent_update`, `agent_delete`,
+`executor_list`. Tokens, for executors and for people, are created in the web
+interface only.
 
 ## Develop
 

@@ -83,6 +83,15 @@ export interface Agent {
   defaultRole: string | null;
 }
 
+export interface ApiToken {
+  id: string;
+  name: string;
+  prefix: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+}
+
 export interface Executor {
   id: string;
   name: string;
@@ -173,4 +182,9 @@ export const api = {
   createExecutor: (name: string) =>
     request<{ executor: Executor; token: string; endpoint: string }>('POST', '/executors', { name }),
   revokeExecutor: (id: string) => request<{ executor: Executor }>('POST', `/executors/${id}/revoke`),
+
+  tokens: () => request<{ tokens: ApiToken[] }>('GET', '/tokens').then((r) => r.tokens),
+  createToken: (name: string) =>
+    request<{ token: ApiToken; secret: string; mcpUrl: string }>('POST', '/tokens', { name }),
+  revokeToken: (id: string) => request<{ token: ApiToken }>('POST', `/tokens/${id}/revoke`),
 };

@@ -7,6 +7,7 @@ import { TasksPage } from './pages/TasksPage';
 import { TaskPage } from './pages/TaskPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { ExecutorsPage } from './pages/ExecutorsPage';
+import { TokensPage } from './pages/TokensPage';
 import { AgentsPage } from './pages/AgentsPage';
 
 export function App() {
@@ -33,6 +34,7 @@ export function App() {
         <Route path="/projects/:slug" element={<TasksPage />} />
         <Route path="/executors" element={<ExecutorsPage publicUrl={me.data.publicUrl} />} />
         <Route path="/agents" element={<AgentsPage />} />
+        <Route path="/tokens" element={<TokensPage />} />
         <Route path="*" element={<div className="empty">Page not found.</div>} />
       </Routes>
     </Layout>
