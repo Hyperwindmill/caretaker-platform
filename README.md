@@ -104,6 +104,7 @@ pnpm dev:web     # Vite on http://localhost:5173, proxies /api to :8080
 pnpm test        # server tests run on PGlite (in-memory Postgres): no database needed
 pnpm typecheck
 pnpm build
+pnpm changeset   # every pull request: what changes for the people running the tracker
 ```
 
 Layout: `apps/server` (Hono, Drizzle, Postgres), `apps/web` (React, Vite).

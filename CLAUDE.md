@@ -75,6 +75,12 @@ pnpm workspace, Node 26, TypeScript, ESM.
 - **Custom fields** (`custom_fields`, `task_custom_values`) add to the primary
   task fields and never replace them. Not exposed yet.
 
+- **Every pull request adds a changeset** (`pnpm changeset`; CI checks it).
+  Server and web are one fixed group with one version. Bump `minor` for a
+  feature, `patch` for a fix, `major` for a breaking change to the API, the
+  database or the deployment. Release: `pnpm version-packages`, commit,
+  tag `v<version>`.
+
 ## Commands
 
 ```bash
