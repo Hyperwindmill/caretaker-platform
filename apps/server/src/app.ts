@@ -33,6 +33,16 @@ import {
   PRIORITIES,
   updateTask,
 } from './services/tasks.js';
+import {
+  activateTask,
+  bindProject,
+  executorForToken,
+  forwardToExecutor,
+  ORCHESTRATOR_NAME,
+  pauseTask,
+  poll,
+  register,
+} from './services/orchestrator.js';
 import { PROTOCOL_VERSION } from './protocol/index.js';
 
 export const SESSION_COOKIE = 'ct_session';
@@ -215,6 +225,13 @@ export function createApp(opts: AppOptions) {
     const project = await createProject(c.get('db'), actor(c), await body(c, projectCreate));
     return c.json({ project }, 201);
   });
+  api.put('/projects/:slug/executor', async (c) => {
+    const binding = await body(
+      c,
+      z.object({ executorId: z.string().uuid().nullable(), executorProjectId: z.string().nullable() }),
+    );
+    return c.json({ project: await bindProject(c.get('db'), actor(c), c.req.param('slug'), binding) });
+  });
   api.get('/projects/:slug', async (c) =>
     c.json({ project: await getProject(c.get('db'), c.get('principal').workspaceId, c.req.param('slug')) }),
   );
@@ -246,8 +263,22 @@ export function createApp(opts: AppOptions) {
   api.get('/tasks/:key', async (c) =>
     c.json({ task: await getTask(c.get('db'), c.get('principal').workspaceId, c.req.param('key')) }),
   );
-  api.patch('/tasks/:key', async (c) =>
-    c.json({ task: await updateTask(c.get('db'), actor(c), c.req.param('key'), await body(c, taskPatch)) }),
+  api.patch('/tasks/:key', async (c) => {
+    const patch = await body(c, taskPatch);
+    const db = c.get('db');
+    const before = await getTask(db, c.get('principal').workspaceId, c.req.param('key'));
+    const task = await updateTask(db, actor(c), c.req.param('key'), patch);
+    const details: { title?: string; objective?: string } = {};
+    if (task.title !== before.title) details.title = task.title;
+    if (task.objective !== before.objective) details.objective = task.objective;
+    if (Object.keys(details).length) await forwardToExecutor(db, task, details);
+    return c.json({ task });
+  });
+  api.post('/tasks/:key/activate', async (c) =>
+    c.json({ task: await activateTask(c.get('db'), actor(c), c.req.param('key')) }),
+  );
+  api.post('/tasks/:key/pause', async (c) =>
+    c.json({ task: await pauseTask(c.get('db'), actor(c), c.req.param('key')) }),
   );
   api.get('/tasks/:key/messages', async (c) => {
     const messages = await listMessages(c.get('db'), c.get('principal').workspaceId, c.req.param('key'), {
@@ -258,7 +289,12 @@ export function createApp(opts: AppOptions) {
   });
   api.post('/tasks/:key/messages', async (c) => {
     const { content } = await body(c, z.object({ content: z.string() }));
-    return c.json({ message: await addComment(c.get('db'), actor(c), c.req.param('key'), content) }, 201);
+    const db = c.get('db');
+    const task = await getTask(db, c.get('principal').workspaceId, c.req.param('key'));
+    const forwarded = !!task.executorTaskId;
+    const message = await addComment(db, actor(c), task.key, content, { forwarded });
+    if (forwarded) await forwardToExecutor(db, task, { comment: content });
+    return c.json({ message }, 201);
   });
 
   api.get('/agents', async (c) => c.json({ agents: await listAgents(c.get('db'), c.get('principal').workspaceId) }));
@@ -276,6 +312,44 @@ export function createApp(opts: AppOptions) {
   );
 
   app.route('/api', api);
+
+  // --- Orchestration protocol v1 (executors call in) ------------------------
+  // The bearer token names the executor, and through it the workspace; the
+  // service then works inside that workspace only.
+
+  const orch = new Hono();
+  const withExecutor = async (c: Context) => {
+    const found = await executorForToken(db, c.req.header('authorization'));
+    if ('error' in found) {
+      if (found.status === 401) c.header('WWW-Authenticate', 'Bearer');
+      return { response: c.json({ error: found.error }, found.status) };
+    }
+    return { executor: found.executor };
+  };
+  const json = async (c: Context): Promise<unknown> => {
+    try {
+      return await c.req.json();
+    } catch {
+      throw new HTTPException(400, { message: 'Body must be JSON' });
+    }
+  };
+  orch.get('/health', async (c) => {
+    const r = await withExecutor(c);
+    if ('response' in r) return r.response;
+    return c.json({ ok: true, protocol: PROTOCOL_VERSION, name: ORCHESTRATOR_NAME });
+  });
+  orch.post('/register', async (c) => {
+    const r = await withExecutor(c);
+    if ('response' in r) return r.response;
+    return c.json(await register(db, r.executor, await json(c)));
+  });
+  orch.post('/poll', async (c) => {
+    const r = await withExecutor(c);
+    if ('response' in r) return r.response;
+    return c.json(await poll(db, r.executor, await json(c)));
+  });
+  app.route('/orchestrator/v1', orch);
+  app.all('/orchestrator/*', (c) => c.json({ error: 'Not found' }, 404));
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 
   // --- Web app ----------------------------------------------------------------

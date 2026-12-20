@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, gt, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
-import type { Db } from '../db/client.js';
+import type { Db, Tx } from '../db/client.js';
 import { agents, projects, taskMessages, tasks, users } from '../db/schema.js';
 import { TASK_STATUSES, type TaskMessageType, type TaskStatus } from '../protocol/index.js';
 import type { Actor } from './projects.js';
@@ -123,10 +123,9 @@ export async function getTask(db: Db, workspaceId: string, key: string): Promise
   return toView(row);
 }
 
-type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 /** Appends one message to a task's timeline, numbering it inside the transaction. */
-async function appendMessage(
+export async function appendMessage(
   tx: Tx,
   task: { id: string; workspaceId: string },
   msg: {
@@ -265,7 +264,13 @@ export async function updateTask(db: Db, actor: Actor, key: string, patch: TaskP
   return getTask(db, workspaceId, key);
 }
 
-export async function addComment(db: Db, actor: Actor, key: string, content: string): Promise<TaskMessage> {
+export async function addComment(
+  db: Db,
+  actor: Actor,
+  key: string,
+  content: string,
+  opts: { forwarded?: boolean } = {},
+): Promise<TaskMessage> {
   if (!content.trim()) throw badRequest('content is required');
   const task = await getTask(db, actor.principal.workspaceId, key);
   return db.transaction((tx) =>
@@ -275,7 +280,8 @@ export async function addComment(db: Db, actor: Actor, key: string, content: str
       authorUserId: actor.principal.userId,
       authorLabel: actor.principal.name,
       content,
-      meta: { client: actor.client },
+      // forwarded: also sent to the executor, whose copy is linked when it comes back.
+      meta: { client: actor.client, ...(opts.forwarded ? { forwarded: true } : {}) },
     }),
   );
 }

@@ -1,0 +1,630 @@
+/**
+ * The tracker as a caretaker orchestrator (protocol v1).
+ *
+ * Executors call in: /health, /register, /poll. The tracker answers a poll
+ * with REST envelopes from the `envelopes` table and records each result on a
+ * later poll. Nothing here opens a connection to an executor.
+ *
+ * What the tracker asks for:
+ * - `list-projects`   GET  /api/projects                   which projects the executor has
+ * - `create-task`     POST /api/projects/{id}/tasks        a task activated for the first time
+ * - `set-status`      POST /api/tasks/{id}/status          activate again, pause
+ * - `post-message`    POST /api/tasks/{id}/messages        a person's comment
+ * - `update-details`  PATCH /api/tasks/{id}                title or objective edited here
+ * - `sync-tasks`      GET  /api/projects/{id}/tasks        status, checklist, branch of mirrored tasks
+ * - `sync-messages`   GET  /api/tasks/{id}/messages?after= the thread, in pages
+ *
+ * Results are untrusted input: every body is checked before use.
+ */
+import { and, asc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import type { Db, Tx } from '../db/client.js';
+import { inWorkspace } from '../db/client.js';
+import { agents, envelopes, executors, projects, taskMessages, tasks } from '../db/schema.js';
+import { sha256 } from '../auth/crypto.js';
+import {
+  isBoardExecutor,
+  isDocumentedRoute,
+  PROTOCOL_VERSION,
+  type MessageResult,
+  type RemoteMessage,
+  type TaskStatus,
+} from '../protocol/index.js';
+import type { Actor } from './projects.js';
+import { getProject } from './projects.js';
+import { appendMessage, getTask } from './tasks.js';
+import { badRequest, conflict, notFound, ServiceError } from './errors.js';
+
+export type Executor = typeof executors.$inferSelect;
+
+export const ORCHESTRATOR_NAME = 'Caretaker Platform';
+/** Least time between two rounds of periodic reads for one executor. */
+export const SYNC_INTERVAL_MS = 10_000;
+/** Projects are re-listed this often, and at every registration. */
+export const PROJECT_LIST_INTERVAL_MS = 5 * 60_000;
+/** Most envelopes handed out in one poll answer. */
+export const MAX_MESSAGES_PER_POLL = 50;
+/** Thread page size; far below the executor's 1 MB result cap. */
+export const MESSAGE_PAGE = 200;
+/** Executor message types that are noise on a team timeline. The cursor still moves past them. */
+const SKIPPED_TYPES = new Set(['heartbeat_live', 'tool_call']);
+
+// --- Authentication ---------------------------------------------------------
+
+/**
+ * The executor behind a bearer token, or why not. Runs as the owner role:
+ * the token is what tells the workspace.
+ */
+export async function executorForToken(
+  db: Db,
+  authorization: string | undefined,
+): Promise<{ executor: Executor } | { status: 401 | 403; error: string }> {
+  const m = /^Bearer\s+(\S+)$/i.exec(authorization ?? '');
+  if (!m) return { status: 401, error: 'Bearer token required' };
+  const [row] = await db.select().from(executors).where(eq(executors.tokenHash, sha256(m[1])));
+  if (!row) return { status: 401, error: 'Unknown token' };
+  if (row.revokedAt) return { status: 403, error: 'This executor was revoked' };
+  return { executor: row };
+}
+
+// --- Register -----------------------------------------------------------------
+
+const registerBody = z.object({
+  protocol: z.literal(PROTOCOL_VERSION),
+  instanceId: z.string().min(1).max(200),
+  name: z.string().max(200),
+  version: z.string().max(100),
+});
+
+/** Idempotent: the token's row takes the instance's id, label and version. */
+export async function register(db: Db, executor: Executor, raw: unknown) {
+  const body = registerBody.safeParse(raw);
+  if (!body.success) throw badRequest(`Invalid register request: ${z.prettifyError(body.error)}`);
+  const now = new Date();
+  await inWorkspace(db, executor.workspaceId, async (tx) => {
+    await tx
+      .update(executors)
+      .set({
+        instanceId: body.data.instanceId,
+        instanceName: body.data.name.trim() || null,
+        version: body.data.version,
+        kind: isBoardExecutor(body.data.version) ? 'board' : 'caretaker',
+        registeredAt: now,
+        lastSeenAt: now,
+      })
+      .where(eq(executors.id, executor.id));
+    // A new or restarted instance: learn its projects first thing.
+    await enqueue(tx, executor, { purpose: 'list-projects', method: 'GET', path: '/api/projects' });
+  });
+  return { ok: true as const, name: ORCHESTRATOR_NAME };
+}
+
+// --- Poll ---------------------------------------------------------------------
+
+const pollBody = z.object({
+  instanceId: z.string().min(1),
+  results: z
+    .array(z.object({ id: z.string(), status: z.number().int(), body: z.unknown() }))
+    .optional()
+    .default([]),
+});
+
+/**
+ * Records the results, queues the periodic reads that are due, and answers
+ * with every envelope that has no result yet (at-least-once).
+ */
+export async function poll(db: Db, executor: Executor, raw: unknown): Promise<{ messages: RemoteMessage[] }> {
+  const body = pollBody.safeParse(raw);
+  if (!body.success) throw badRequest(`Invalid poll request: ${z.prettifyError(body.error)}`);
+  if (!executor.instanceId || executor.instanceId !== body.data.instanceId) {
+    // 409 makes caretaker register again.
+    throw new ServiceError(409, 'Unknown instance: register first');
+  }
+  return inWorkspace(db, executor.workspaceId, async (tx) => {
+    // One poll at a time per executor.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${executor.id}))`);
+    const now = new Date();
+    await tx.update(executors).set({ lastSeenAt: now }).where(eq(executors.id, executor.id));
+    for (const result of body.data.results) await recordResult(tx, executor, result);
+    await scheduleSync(tx, executor, now);
+    const pending = await tx
+      .select()
+      .from(envelopes)
+      .where(and(eq(envelopes.executorId, executor.id), ne(envelopes.state, 'done')))
+      .orderBy(asc(envelopes.createdAt))
+      .limit(MAX_MESSAGES_PER_POLL);
+    const offered = pending.filter((e) => e.state === 'queued').map((e) => e.id);
+    if (offered.length) {
+      await tx.update(envelopes).set({ state: 'offered', offeredAt: now }).where(inArray(envelopes.id, offered));
+    }
+    return {
+      messages: pending.map((e) => ({
+        id: e.id,
+        method: e.method,
+        path: e.path,
+        ...(e.body !== null && e.body !== undefined ? { body: e.body } : {}),
+      })),
+    };
+  });
+}
+
+// --- Queueing -----------------------------------------------------------------
+
+interface Outgoing {
+  purpose: string;
+  method: string;
+  path: string;
+  body?: unknown;
+  taskId?: string | null;
+}
+
+async function enqueue(tx: Tx, executor: { id: string; workspaceId: string }, msg: Outgoing) {
+  const pathname = new URL(msg.path, 'http://x').pathname;
+  if (!isDocumentedRoute(msg.method, pathname)) {
+    // Never queue what the executor would refuse anyway: it is a bug here.
+    throw new Error(`Not a documented executor route: ${msg.method} ${msg.path}`);
+  }
+  const [row] = await tx
+    .insert(envelopes)
+    .values({
+      workspaceId: executor.workspaceId,
+      executorId: executor.id,
+      taskId: msg.taskId ?? null,
+      purpose: msg.purpose,
+      method: msg.method,
+      path: msg.path,
+      body: msg.body ?? null,
+    })
+    .returning();
+  return row;
+}
+
+/** Whether an envelope of this purpose (and task) still waits for its result. */
+async function hasPending(tx: Tx, executorId: string, purpose: string, taskId?: string) {
+  const conds = [eq(envelopes.executorId, executorId), eq(envelopes.purpose, purpose), ne(envelopes.state, 'done')];
+  if (taskId) conds.push(eq(envelopes.taskId, taskId));
+  const [row] = await tx.select({ id: envelopes.id }).from(envelopes).where(and(...conds)).limit(1);
+  return !!row;
+}
+
+/**
+ * The periodic reads: the executor's project list now and then, and for
+ * every project with mirrored tasks still moving, their state and threads.
+ */
+async function scheduleSync(tx: Tx, executor: Executor, now: Date) {
+  if (executor.syncedAt && now.getTime() - executor.syncedAt.getTime() < SYNC_INTERVAL_MS) return;
+  await tx.update(executors).set({ syncedAt: now }).where(eq(executors.id, executor.id));
+
+  const listedLongAgo =
+    !executor.syncedAt || Math.floor(now.getTime() / PROJECT_LIST_INTERVAL_MS) !== Math.floor(executor.syncedAt.getTime() / PROJECT_LIST_INTERVAL_MS);
+  if (listedLongAgo && !(await hasPending(tx, executor.id, 'list-projects'))) {
+    await enqueue(tx, executor, { purpose: 'list-projects', method: 'GET', path: '/api/projects' });
+  }
+
+  // Mirrored tasks, except finished ones whose thread we already caught up on.
+  const mirrored = await tx
+    .select({
+      id: tasks.id,
+      status: tasks.status,
+      executorTaskId: tasks.executorTaskId,
+      executorCursor: tasks.executorCursor,
+      executorProjectId: projects.executorProjectId,
+    })
+    .from(tasks)
+    .innerJoin(projects, eq(projects.id, tasks.projectId))
+    .where(and(eq(tasks.executorId, executor.id), isNotNull(tasks.executorTaskId), eq(tasks.archived, false)));
+
+  const moving = mirrored.filter((t) => t.status !== 'done' && t.status !== 'draft');
+  const remoteProjectIds = new Set(moving.map((t) => t.executorProjectId).filter((p): p is string => !!p));
+  for (const pid of remoteProjectIds) {
+    const purpose = `sync-tasks:${pid}`;
+    if (await hasPending(tx, executor.id, purpose)) continue;
+    await enqueue(tx, executor, { purpose, method: 'GET', path: `/api/projects/${encodeURIComponent(pid)}/tasks` });
+  }
+  for (const t of moving) {
+    if (await hasPending(tx, executor.id, 'sync-messages', t.id)) continue;
+    const after = t.executorCursor ? `&after=${encodeURIComponent(t.executorCursor)}` : '';
+    await enqueue(tx, executor, {
+      purpose: 'sync-messages',
+      taskId: t.id,
+      method: 'GET',
+      path: `/api/tasks/${encodeURIComponent(t.executorTaskId!)}/messages?limit=${MESSAGE_PAGE}${after}`,
+    });
+  }
+}
+
+// --- Results --------------------------------------------------------------------
+
+const remoteTask = z.object({
+  id: z.string(),
+  status: z.string(),
+  checklist: z
+    .array(z.object({ id: z.string(), text: z.string(), status: z.string(), order: z.number().optional() }))
+    .optional(),
+  branch: z.string().nullish(),
+  blockedReason: z.string().nullish(),
+});
+const remoteMessage = z.object({
+  id: z.union([z.number(), z.string()]),
+  role: z.string().optional(),
+  messageType: z.string(),
+  content: z.string(),
+  agentLabel: z.string().nullish(),
+  cycleRole: z.string().nullish(),
+  cycleOutcome: z.string().nullish(),
+  sessionId: z.string().nullish(),
+  createdAt: z.string().optional(),
+});
+const STATUSES = new Set(['draft', 'planning', 'active', 'reviewing', 'paused', 'blocked', 'done']);
+const CHECK_STATUSES = new Set(['pending', 'in_progress', 'done', 'skipped']);
+
+async function recordResult(tx: Tx, executor: Executor, result: MessageResult) {
+  const [env] = await tx
+    .select()
+    .from(envelopes)
+    .where(and(eq(envelopes.id, result.id), eq(envelopes.executorId, executor.id)));
+  if (!env || env.state === 'done') return; // unknown, or a duplicate delivery
+  await tx
+    .update(envelopes)
+    .set({ state: 'done', resultStatus: result.status, resultBody: (result.body ?? null) as never, completedAt: new Date() })
+    .where(eq(envelopes.id, env.id));
+
+  const ok = result.status >= 200 && result.status < 300;
+  const task = env.taskId ? (await tx.select().from(tasks).where(eq(tasks.id, env.taskId)))[0] : undefined;
+
+  if (!ok) {
+    // A refused write is worth telling the people on the task; a failed read just retries later.
+    if (task && env.method !== 'GET') {
+      const reason =
+        result.status === 403
+          ? 'the executor owner rejected it'
+          : `the executor answered ${result.status}${errorText(result.body)}`;
+      await appendMessage(tx, task, {
+        type: 'system',
+        authorKind: 'executor',
+        authorLabel: executor.name,
+        content: `Could not ${describe(env.purpose)}: ${reason}.`,
+        meta: { event: 'executor-error', purpose: env.purpose, status: result.status },
+      });
+    }
+    return;
+  }
+
+  if (env.purpose === 'list-projects') {
+    const list = z.array(z.object({ id: z.string(), name: z.string().optional() })).safeParse(result.body);
+    if (list.success) {
+      await tx
+        .update(executors)
+        .set({ remoteProjects: list.data.map((p) => ({ id: p.id, name: p.name ?? p.id })) })
+        .where(eq(executors.id, executor.id));
+    }
+    return;
+  }
+
+  if (env.purpose === 'create-task' && task) {
+    const parsed = z.object({ task: remoteTask }).safeParse(result.body);
+    if (!parsed.success) return;
+    await tx
+      .update(tasks)
+      .set({ executorTaskId: parsed.data.task.id, executorCursor: null })
+      .where(eq(tasks.id, task.id));
+    await applyRemoteTask(tx, { ...task, executorTaskId: parsed.data.task.id }, parsed.data.task, executor);
+    return;
+  }
+
+  if (env.purpose.startsWith('sync-tasks:')) {
+    const list = z.array(z.unknown()).safeParse(result.body);
+    if (!list.success) return;
+    const byRemoteId = new Map<string, z.infer<typeof remoteTask>>();
+    for (const item of list.data) {
+      const t = remoteTask.safeParse(item);
+      if (t.success) byRemoteId.set(t.data.id, t.data);
+    }
+    const mine = await tx
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.executorId, executor.id), isNotNull(tasks.executorTaskId)));
+    for (const t of mine) {
+      const remote = byRemoteId.get(t.executorTaskId!);
+      if (remote) await applyRemoteTask(tx, t, remote, executor);
+    }
+    return;
+  }
+
+  if (env.purpose === 'sync-messages' && task) {
+    const list = z.array(z.unknown()).safeParse(result.body);
+    if (!list.success) return;
+    let cursor = task.executorCursor;
+    for (const item of list.data) {
+      const m = remoteMessage.safeParse(item);
+      if (!m.success) continue;
+      cursor = String(m.data.id);
+      await mirrorMessage(tx, task, m.data, executor);
+    }
+    if (cursor !== task.executorCursor) {
+      await tx.update(tasks).set({ executorCursor: cursor }).where(eq(tasks.id, task.id));
+    }
+    // A full page means more is waiting: ask for the next one now.
+    if (list.data.length >= MESSAGE_PAGE && task.executorTaskId) {
+      await enqueue(tx, executor, {
+        purpose: 'sync-messages',
+        taskId: task.id,
+        method: 'GET',
+        path: `/api/tasks/${encodeURIComponent(task.executorTaskId)}/messages?limit=${MESSAGE_PAGE}&after=${encodeURIComponent(cursor ?? '')}`,
+      });
+    }
+  }
+}
+
+function errorText(body: unknown): string {
+  if (body && typeof body === 'object' && 'error' in body && typeof (body as { error: unknown }).error === 'string') {
+    return ` (${(body as { error: string }).error.slice(0, 300)})`;
+  }
+  return '';
+}
+
+function describe(purpose: string): string {
+  switch (purpose) {
+    case 'create-task':
+      return 'start the task on the executor';
+    case 'set-status':
+      return 'change the task status on the executor';
+    case 'post-message':
+      return 'deliver the comment to the executor';
+    case 'update-details':
+      return 'update the task on the executor';
+    default:
+      return purpose;
+  }
+}
+
+/** Takes the executor's view of the fields it owns: status, checklist, branch, block reason. */
+async function applyRemoteTask(
+  tx: Tx,
+  task: typeof tasks.$inferSelect,
+  remote: z.infer<typeof remoteTask>,
+  executor: Executor,
+) {
+  const status = STATUSES.has(remote.status) ? (remote.status as TaskStatus) : task.status;
+  const checklist = remote.checklist
+    ? [...remote.checklist]
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+        .map((i) => ({
+          id: i.id,
+          text: i.text,
+          status: (CHECK_STATUSES.has(i.status) ? i.status : 'pending') as 'pending',
+        }))
+    : task.checklist;
+  const changes = {
+    status,
+    checklist,
+    branch: remote.branch ?? task.branch,
+    blockedReason: status === 'blocked' ? (remote.blockedReason ?? null) : null,
+  };
+  const same =
+    changes.status === task.status &&
+    JSON.stringify(changes.checklist) === JSON.stringify(task.checklist) &&
+    changes.branch === task.branch &&
+    changes.blockedReason === task.blockedReason;
+  if (same) return;
+  await tx
+    .update(tasks)
+    .set({ ...changes, updatedAt: new Date() })
+    .where(eq(tasks.id, task.id));
+  if (status !== task.status) {
+    await appendMessage(tx, task, {
+      type: 'system',
+      authorKind: 'executor',
+      authorLabel: executor.name,
+      content: `Status ${task.status} → ${status}.`,
+      meta: { event: 'status', before: task.status, after: status },
+    });
+  }
+}
+
+async function mirrorMessage(
+  tx: Tx,
+  task: typeof tasks.$inferSelect,
+  m: z.infer<typeof remoteMessage>,
+  executor: Executor,
+) {
+  if (SKIPPED_TYPES.has(m.messageType)) return;
+  const executorMessageId = String(m.id);
+  const [seen] = await tx
+    .select({ id: taskMessages.id })
+    .from(taskMessages)
+    .where(and(eq(taskMessages.taskId, task.id), eq(taskMessages.executorMessageId, executorMessageId)));
+  if (seen) return;
+
+  // Our own comment coming back: link it instead of showing it twice.
+  if (m.role === 'user' && m.messageType === 'chat') {
+    const [mine] = await tx
+      .select({ id: taskMessages.id })
+      .from(taskMessages)
+      .where(
+        and(
+          eq(taskMessages.taskId, task.id),
+          eq(taskMessages.authorKind, 'user'),
+          isNull(taskMessages.executorMessageId),
+          eq(taskMessages.content, m.content),
+          sql`${taskMessages.meta}->>'forwarded' = 'true'`,
+        ),
+      )
+      .orderBy(asc(taskMessages.n))
+      .limit(1);
+    if (mine) {
+      await tx.update(taskMessages).set({ executorMessageId }).where(eq(taskMessages.id, mine.id));
+      return;
+    }
+  }
+
+  const known = new Set(['chat', 'heartbeat', 'system', 'block', 'yield', 'review', 'plan', 'cycle', 'handoff']);
+  const type = (known.has(m.messageType) ? m.messageType : 'system') as 'chat';
+  const authorKind = m.role === 'user' ? 'user' : m.role === 'assistant' ? 'agent' : 'executor';
+  await appendMessage(tx, task, {
+    type,
+    authorKind,
+    authorLabel: m.agentLabel ?? (authorKind === 'user' ? `${executor.name} owner` : executor.name),
+    content: m.content,
+    executorMessageId,
+    meta: {
+      ...(m.cycleRole ? { cycleRole: m.cycleRole } : {}),
+      ...(m.cycleOutcome ? { cycleOutcome: m.cycleOutcome } : {}),
+      ...(m.sessionId ? { sessionId: m.sessionId } : {}),
+      ...(m.createdAt ? { executorCreatedAt: m.createdAt } : {}),
+    },
+  });
+}
+
+// --- Actions from people ------------------------------------------------------------
+
+/** Links a project to the executor that works on it, and to the project id it uses there. */
+export async function bindProject(
+  tx: Db,
+  actor: Actor,
+  slug: string,
+  binding: { executorId: string | null; executorProjectId: string | null },
+) {
+  const project = await getProject(tx, actor.principal.workspaceId, slug);
+  if (binding.executorId) {
+    const [ex] = await tx.select().from(executors).where(eq(executors.id, binding.executorId));
+    if (!ex || ex.revokedAt) throw badRequest('Unknown or revoked executor');
+    if (!binding.executorProjectId || !/^[a-z0-9][a-z0-9-]*$/.test(binding.executorProjectId)) {
+      throw badRequest("executorProjectId must be the executor's project id");
+    }
+  }
+  const [row] = await tx
+    .update(projects)
+    .set({
+      executorId: binding.executorId,
+      executorProjectId: binding.executorId ? binding.executorProjectId : null,
+      updatedAt: new Date(),
+    })
+    .where(eq(projects.id, project.id))
+    .returning();
+  const { auditLog } = await import('../db/schema.js');
+  await tx.insert(auditLog).values({
+    workspaceId: actor.principal.workspaceId,
+    actorKind: 'user',
+    actorUserId: actor.principal.userId,
+    client: actor.client,
+    action: 'project.bind-executor',
+    targetType: 'project',
+    targetId: slug,
+    before: { executorId: project.executorId, executorProjectId: project.executorProjectId },
+    after: { executorId: row.executorId, executorProjectId: row.executorProjectId },
+  });
+  return row;
+}
+
+async function executorOf(tx: Db, projectId: string) {
+  const [row] = await tx
+    .select({ project: projects, executor: executors })
+    .from(projects)
+    .leftJoin(executors, eq(executors.id, projects.executorId))
+    .where(eq(projects.id, projectId));
+  if (!row?.executor || !row.project.executorProjectId) {
+    throw conflict('This project has no executor yet: link one from the project page');
+  }
+  if (row.executor.revokedAt) throw conflict('The executor of this project was revoked');
+  return { executor: row.executor, executorProjectId: row.project.executorProjectId };
+}
+
+/**
+ * Starts the task on its project's executor: creates it there the first
+ * time, reactivates it afterwards. The executor decides planning or active.
+ */
+export async function activateTask(tx: Db, actor: Actor, key: string) {
+  const task = await getTask(tx, actor.principal.workspaceId, key);
+  if (task.status === 'done') throw conflict('The task is done');
+  const { executor, executorProjectId } = await executorOf(tx, task.projectId);
+  const t = tx as unknown as Tx;
+  if (await hasPending(t, executor.id, 'create-task', task.id)) throw conflict('Already starting on the executor');
+  if (!task.executorTaskId) {
+    const agentName = task.assigneeAgentId
+      ? (await tx.select({ n: agents.executorAgent }).from(agents).where(eq(agents.id, task.assigneeAgentId)))[0]?.n
+      : null;
+    await tx.update(tasks).set({ executorId: executor.id }).where(eq(tasks.id, task.id));
+    await enqueue(t, executor, {
+      purpose: 'create-task',
+      taskId: task.id,
+      method: 'POST',
+      path: `/api/projects/${encodeURIComponent(executorProjectId)}/tasks`,
+      body: {
+        title: task.title,
+        objective: task.objective,
+        startActive: true,
+        ...(agentName ? { agentId: agentName } : {}),
+      },
+    });
+  } else {
+    await enqueue(t, executor, {
+      purpose: 'set-status',
+      taskId: task.id,
+      method: 'POST',
+      path: `/api/tasks/${encodeURIComponent(task.executorTaskId)}/status`,
+      body: { status: 'active' },
+    });
+  }
+  await appendMessage(t, task, {
+    type: 'system',
+    authorKind: 'user',
+    authorUserId: actor.principal.userId,
+    content: `${actor.principal.name} sent the task to ${executor.name}.`,
+    meta: { event: 'activate', executorId: executor.id },
+  });
+  return getTask(tx, actor.principal.workspaceId, key);
+}
+
+export async function pauseTask(tx: Db, actor: Actor, key: string) {
+  const task = await getTask(tx, actor.principal.workspaceId, key);
+  if (!task.executorTaskId || !task.executorId) throw conflict('The task is not running on an executor');
+  const [executor] = await tx.select().from(executors).where(eq(executors.id, task.executorId));
+  if (!executor) throw notFound('Executor');
+  const t = tx as unknown as Tx;
+  await enqueue(t, executor, {
+    purpose: 'set-status',
+    taskId: task.id,
+    method: 'POST',
+    path: `/api/tasks/${encodeURIComponent(task.executorTaskId)}/status`,
+    body: { status: 'paused' },
+  });
+  await appendMessage(t, task, {
+    type: 'system',
+    authorKind: 'user',
+    authorUserId: actor.principal.userId,
+    content: `${actor.principal.name} asked ${executor.name} to pause the task.`,
+    meta: { event: 'pause' },
+  });
+  return getTask(tx, actor.principal.workspaceId, key);
+}
+
+/** After a comment or an edit here: pass it on if the task lives on an executor. */
+export async function forwardToExecutor(
+  tx: Db,
+  task: { id: string; workspaceId: string; executorId: string | null; executorTaskId: string | null },
+  what: { comment: string } | { title?: string; objective?: string },
+) {
+  if (!task.executorId || !task.executorTaskId) return false;
+  const [executor] = await tx.select().from(executors).where(eq(executors.id, task.executorId));
+  if (!executor || executor.revokedAt) return false;
+  const t = tx as unknown as Tx;
+  if ('comment' in what) {
+    await enqueue(t, executor, {
+      purpose: 'post-message',
+      taskId: task.id,
+      method: 'POST',
+      path: `/api/tasks/${encodeURIComponent(task.executorTaskId)}/messages`,
+      body: { content: what.comment },
+    });
+  } else {
+    await enqueue(t, executor, {
+      purpose: 'update-details',
+      taskId: task.id,
+      method: 'PATCH',
+      path: `/api/tasks/${encodeURIComponent(task.executorTaskId)}`,
+      body: what,
+    });
+  }
+  return true;
+}

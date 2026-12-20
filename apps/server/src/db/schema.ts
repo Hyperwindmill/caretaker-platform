@@ -120,6 +120,11 @@ export const apiTokens = pgTable('api_tokens', {
 
 // --- Executors and agents -------------------------------------------------
 
+export interface RemoteProject {
+  id: string;
+  name: string;
+}
+
 /**
  * An executor is a program that polls the tracker and does the work: a
  * caretaker instance, the caretaker-tasks board, later a Claude Project.
@@ -142,6 +147,10 @@ export const executors = pgTable(
     instanceName: text('instance_name'),
     version: text('version'),
     registeredAt: timestamp('registered_at', { withTimezone: true }),
+    /** The executor's own projects, as its GET /api/projects last answered. */
+    remoteProjects: jsonb('remote_projects').$type<RemoteProject[]>().notNull().default(sql`'[]'::jsonb`),
+    /** When the tracker last queued its periodic reads for this executor. */
+    syncedAt: timestamp('synced_at', { withTimezone: true }),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     createdAt: createdAt(),
