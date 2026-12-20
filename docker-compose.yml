@@ -4,7 +4,9 @@
 #   docker compose --profile keycloak up -d   # with the bundled development Keycloak
 #   docker compose up -d                      # with your own OpenID Connect provider (set OIDC_* in .env)
 #
-# Then open http://localhost:8080 (development Keycloak user: dev / dev).
+# Then open http://localhost:9090 (development Keycloak user: dev / dev).
+# TRACKER_PORT and KEYCLOAK_PORT change the host ports; PUBLIC_URL and
+# OIDC_ISSUER must follow them.
 
 services:
   db:
@@ -31,7 +33,7 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgres://caretaker:${POSTGRES_PASSWORD:-caretaker}@db:5432/caretaker
-      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:9090}
       OIDC_ISSUER: ${OIDC_ISSUER:?set OIDC_ISSUER in .env}
       OIDC_DISCOVERY_URL: ${OIDC_DISCOVERY_URL:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?set OIDC_CLIENT_ID in .env}
@@ -40,10 +42,10 @@ services:
       OIDC_ALLOW_HTTP: ${OIDC_ALLOW_HTTP:-false}
       ALLOWED_EMAILS: ${ALLOWED_EMAILS:-}
     ports:
-      - "${TRACKER_PORT:-8080}:8080"
+      - "${TRACKER_PORT:-9090}:8080"
 
   # Development identity provider, only with --profile keycloak. The browser
-  # reaches it at localhost:8081; the tracker reaches it at keycloak:8080
+  # reaches it at localhost:9091; the tracker reaches it at keycloak:8080
   # (backchannel), which is why .env.example sets OIDC_DISCOVERY_URL.
   keycloak:
     profiles: [keycloak]
@@ -52,13 +54,13 @@ services:
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
-      KC_HOSTNAME: http://localhost:8081
+      KC_HOSTNAME: http://localhost:${KEYCLOAK_PORT:-9091}
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_HEALTH_ENABLED: "true"
     volumes:
       - ./deploy/keycloak/caretaker-realm.json:/opt/keycloak/data/import/caretaker-realm.json:ro
     ports:
-      - "8081:8080"
+      - "${KEYCLOAK_PORT:-9091}:8080"
 
 volumes:
   db-data:
