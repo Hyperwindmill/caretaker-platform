@@ -53,7 +53,10 @@ pnpm workspace, Node 26, TypeScript, ESM.
     configured only here.
 - `apps/web` — React 19 + Vite, React Router, TanStack Query, plain CSS with
   tokens in `src/styles.css` (dark, cyan accent: caretaker's look grown into a
-  portal). No component library.
+  portal). No component library. Task text and comments are written in
+  `components/MarkdownEditor.tsx` (Tiptap with `@tiptap/markdown`, loaded
+  lazily): markdown stays the stored format. `/tasks/new` creates a task with
+  the task page's layout.
 
 ## Rules
 
