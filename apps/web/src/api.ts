@@ -174,6 +174,9 @@ export const api = {
     request<{ task: Task }>('PATCH', `/tasks/${key}`, patch).then((r) => r.task),
   activate: (key: string) => request<{ task: Task }>('POST', `/tasks/${key}/activate`).then((r) => r.task),
   pause: (key: string) => request<{ task: Task }>('POST', `/tasks/${key}/pause`).then((r) => r.task),
+  /** Only for a task that is not on an executor: there the executor owns the status. */
+  setStatus: (key: string, status: TaskStatus) =>
+    request<{ task: Task }>('PUT', `/tasks/${key}/status`, { status }).then((r) => r.task),
   bindProject: (slug: string, executorId: string | null, executorProjectId: string | null) =>
     request<{ project: Project }>('PUT', `/projects/${slug}/executor`, { executorId, executorProjectId }).then(
       (r) => r.project,

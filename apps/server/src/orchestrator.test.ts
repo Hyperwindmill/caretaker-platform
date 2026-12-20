@@ -133,6 +133,8 @@ describe('orchestrator protocol v1', () => {
     const t = await web('GET', '/api/tasks/api-1');
     assert.equal(t.json.task.status, 'planning');
     assert.equal(t.json.task.executorTaskId, 'acme-7');
+    // The executor owns the status now: a person activates or pauses instead.
+    assert.equal((await web('PUT', '/api/tasks/api-1/status', { status: 'done' })).status, 409);
   });
 
   it('reads state and thread of moving tasks, in pages, without duplicates', async () => {

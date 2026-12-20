@@ -72,7 +72,9 @@ pnpm workspace, Node 26, TypeScript, ESM.
 - **Ownership in protocol v1.** The tracker owns title, objective, priority,
   labels, assignment. The executor owns status, checklist, branch and cycle
   messages; the tracker only mirrors them. Do not make those editable in the
-  API.
+  API. The one exception: while a task has not been sent to an executor
+  (`executorId` null), a person sets its status by hand
+  (`setTaskStatus`, `PUT /api/tasks/:key/status`, MCP `task_set_status`).
 - **Every change leaves a trace.** Task edits write a `system` timeline
   message with before/after. Configuration changes (projects, executors,
   agents, later MCP admin tools) write `audit_log` with the client

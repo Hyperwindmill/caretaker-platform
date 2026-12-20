@@ -166,6 +166,28 @@ describe('tracker API', () => {
     assert.ok(withArchived.json.tasks.some((t: any) => t.key === 'api-3'));
   });
 
+  it('lets a person move the status of a task no executor works on', async () => {
+    const created = await call('POST', '/api/projects/api/tasks', { title: 'Write the release notes' });
+    const key = created.json.task.key;
+    const r = await call('PUT', `/api/tasks/${key}/status`, { status: 'active' });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.task.status, 'active');
+    assert.equal((await call('PUT', `/api/tasks/${key}/status`, { status: 'active' })).status, 200, 'no-op');
+    assert.equal((await call('PUT', `/api/tasks/${key}/status`, { status: 'finished' })).status, 400);
+    const done = await call('PUT', `/api/tasks/${key}/status`, { status: 'done' });
+    assert.equal(done.json.task.status, 'done');
+    const msgs = await call('GET', `/api/tasks/${key}/messages`);
+    const moves = msgs.json.messages.filter((m: any) => m.meta?.event === 'status');
+    assert.deepEqual(
+      moves.map((m: any) => [m.meta.before, m.meta.after, m.meta.client]),
+      [
+        ['draft', 'active', 'web'],
+        ['active', 'done', 'web'],
+      ],
+    );
+    assert.equal((await call('PUT', '/api/tasks/nope-1/status', { status: 'done' })).status, 404);
+  });
+
   it('creates an executor token once, lists it without secrets, revokes it', async () => {
     const r = await call('POST', '/api/executors', { name: 'Ada workstation' });
     assert.equal(r.status, 201);

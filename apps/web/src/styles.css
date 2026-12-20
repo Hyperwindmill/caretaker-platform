@@ -1229,3 +1229,9 @@ a.card:hover {
 .markdown th > p {
   margin: 0;
 }
+
+/* A status set by hand: the select carries the status colour on its edge. */
+.status-select {
+  border-left-width: 3px;
+  border-left-style: solid;
+}
