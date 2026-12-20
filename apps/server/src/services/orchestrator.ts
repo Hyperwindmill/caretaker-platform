@@ -554,6 +554,8 @@ export async function activateTask(tx: Db, actor: Actor, key: string) {
         title: task.title,
         objective: task.objective,
         startActive: true,
+        // Items people wrote before the task left: the executor owns them from here.
+        ...(task.checklist.length ? { checklist: task.checklist.map(({ text, status }) => ({ text, status })) } : {}),
         ...(agentName ? { agentId: agentName } : {}),
       },
     });

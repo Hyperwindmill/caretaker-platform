@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, ArchiveRestore, Circle, CircleCheck, CircleDot, CircleSlash, Info, Pause, Pencil, Play } from 'lucide-react';
+import { Archive, ArchiveRestore, Circle, CircleCheck, CircleDot, CircleSlash, Info, Pause, Pencil, Play, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api, type ChecklistItem, type Priority, type Task, type TaskMessage, type TaskStatus } from '../api';
@@ -136,7 +136,7 @@ export function TaskPage() {
             )}
             <section className="task-detail__section">
               <span className="section-label">Checklist</span>
-              <Checklist items={t.checklist} />
+              <Checklist taskKey={key} items={t.checklist} editable={manual} />
             </section>
             <section className="task-detail__section">
               <span className="section-label">Activity</span>
@@ -245,7 +245,7 @@ export function TaskPage() {
             <p className="faint" style={{ fontSize: 12, marginTop: 24, display: 'flex', gap: 6 }}>
               <Info size={14} style={{ flexShrink: 0, marginTop: 1 }} />
               {manual
-                ? 'Set the status by hand while no executor works on the task. Once it is activated, status, checklist and branch come from the executor.'
+                ? 'Set the status and the checklist by hand while no executor works on the task. Once it is activated, the checklist goes with it, and status, checklist and branch come from the executor.'
                 : 'Status, checklist and branch come from the executor working on the task.'}
             </p>
           </aside>
@@ -342,20 +342,126 @@ const CHECK_ICONS = {
   skipped: CircleSlash,
 } as const;
 
-function Checklist({ items }: { items: ChecklistItem[] }) {
-  if (items.length === 0) return <div className="faint">No checklist items. The planner writes them.</div>;
+/** Clicking an item's icon moves it along: pending, in progress, done, pending again. */
+const NEXT_CHECK: Record<ChecklistItem['status'], ChecklistItem['status']> = {
+  pending: 'in_progress',
+  in_progress: 'done',
+  done: 'pending',
+  skipped: 'pending',
+};
+
+function Checklist({ taskKey, items, editable }: { taskKey: string; items: ChecklistItem[]; editable: boolean }) {
+  const qc = useQueryClient();
+  const [draft, setDraft] = useState('');
+  const [rewording, setRewording] = useState<{ id: string; text: string } | null>(null);
+  const save = useMutation({
+    mutationFn: (next: { id?: string; text: string; status?: ChecklistItem['status'] }[]) =>
+      api.setChecklist(taskKey, next),
+    onSuccess: (t) => {
+      qc.setQueryData(['task', taskKey], t);
+      void qc.invalidateQueries({ queryKey: ['messages', taskKey] });
+      void qc.invalidateQueries({ queryKey: ['tasks'] });
+    },
+  });
+  const write = (next: ChecklistItem[]) => save.mutate(next.map(({ id, text, status }) => ({ id, text, status })));
+  const add = () => {
+    const text = draft.trim();
+    if (!text) return;
+    save.mutate([...items, { text }], { onSuccess: () => setDraft('') });
+  };
+  const reword = () => {
+    if (!rewording) return;
+    const text = rewording.text.trim();
+    setRewording(null);
+    if (text) write(items.map((i) => (i.id === rewording.id ? { ...i, text } : i)));
+  };
+
+  if (!editable && items.length === 0) {
+    return <div className="faint">No checklist items. The planner writes them.</div>;
+  }
   return (
-    <ul className="checklist">
-      {items.map((i) => {
-        const Icon = CHECK_ICONS[i.status];
-        return (
-          <li key={i.id}>
-            <Icon size={15} className={`checklist__icon checklist__icon--${i.status}`} />
-            <span className={`checklist__text--${i.status}`}>{i.text}</span>
-          </li>
-        );
-      })}
-    </ul>
+    <>
+      {items.length > 0 && (
+        <ul className={editable ? 'checklist checklist--editable' : 'checklist'}>
+          {items.map((i) => {
+            const Icon = CHECK_ICONS[i.status];
+            const icon = <Icon size={15} className={`checklist__icon checklist__icon--${i.status}`} />;
+            if (!editable) {
+              return (
+                <li key={i.id}>
+                  {icon}
+                  <span className={`checklist__text--${i.status}`}>{i.text}</span>
+                </li>
+              );
+            }
+            return (
+              <li key={i.id}>
+                <button
+                  type="button"
+                  className="checklist__toggle"
+                  title={`Mark ${NEXT_CHECK[i.status].replace('_', ' ')}`}
+                  disabled={save.isPending}
+                  onClick={() => write(items.map((x) => (x.id === i.id ? { ...x, status: NEXT_CHECK[i.status] } : x)))}
+                >
+                  {icon}
+                </button>
+                {rewording?.id === i.id ? (
+                  <input
+                    className="input checklist__input"
+                    autoFocus
+                    value={rewording.text}
+                    onChange={(e) => setRewording({ id: i.id, text: e.target.value })}
+                    onBlur={reword}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') reword();
+                      if (e.key === 'Escape') setRewording(null);
+                    }}
+                  />
+                ) : (
+                  <span
+                    className={`checklist__text checklist__text--${i.status}`}
+                    title="Double-click to reword"
+                    onDoubleClick={() => setRewording({ id: i.id, text: i.text })}
+                  >
+                    {i.text}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--icon checklist__remove"
+                  aria-label={`Remove ${i.text}`}
+                  disabled={save.isPending}
+                  onClick={() => write(items.filter((x) => x.id !== i.id))}
+                >
+                  <X size={13} />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {editable && (
+        <form
+          className="checklist__add"
+          onSubmit={(e) => {
+            e.preventDefault();
+            add();
+          }}
+        >
+          <input
+            className="input"
+            placeholder="Add a checklist item"
+            value={draft}
+            maxLength={1000}
+            onChange={(e) => setDraft(e.target.value)}
+          />
+          <button type="submit" className="btn" disabled={!draft.trim() || save.isPending}>
+            Add
+          </button>
+        </form>
+      )}
+      {save.error && <div className="form-error">{save.error.message}</div>}
+    </>
   );
 }
 

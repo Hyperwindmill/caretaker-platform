@@ -177,6 +177,9 @@ export const api = {
   /** Only for a task that is not on an executor: there the executor owns the status. */
   setStatus: (key: string, status: TaskStatus) =>
     request<{ task: Task }>('PUT', `/tasks/${key}/status`, { status }).then((r) => r.task),
+  /** Only for a task that is not on an executor. Items with an id keep it; the rest are added. */
+  setChecklist: (key: string, checklist: { id?: string; text: string; status?: ChecklistItem['status'] }[]) =>
+    request<{ task: Task }>('PUT', `/tasks/${key}/checklist`, { checklist }).then((r) => r.task),
   bindProject: (slug: string, executorId: string | null, executorProjectId: string | null) =>
     request<{ project: Project }>('PUT', `/projects/${slug}/executor`, { executorId, executorProjectId }).then(
       (r) => r.project,

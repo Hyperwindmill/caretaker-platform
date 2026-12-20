@@ -4,12 +4,13 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { inWorkspace, type Db } from '../db/client.js';
-import { TASK_STATUS_VALUES } from '../protocol/index.js';
+import { CHECKLIST_STATUS_VALUES, TASK_STATUS_VALUES } from '../protocol/index.js';
 import { AGENT_ROLES, createAgent, deleteAgent, getAgent, listAgents, updateAgent } from '../services/agents.js';
 import { ServiceError, badRequest, notFound } from '../services/errors.js';
 import { listExecutors } from '../services/executors.js';
 import { activateTask, bindProject, pauseTask } from '../services/orchestrator.js';
 import { createProject, getProject, listProjects, updateProject, type Actor } from '../services/projects.js';
+import { setTaskChecklist } from '../services/checklist.js';
 import { commentOnTask, editTask } from '../services/task_actions.js';
 import { createTask, getTask, listMessages, listTasks, PRIORITIES, setTaskStatus, type TaskView } from '../services/tasks.js';
 import { principalForToken } from '../services/tokens.js';
@@ -25,7 +26,7 @@ const VERSION: string = (() => {
 const INSTRUCTIONS = `Caretaker Platform is a team tracker. Projects hold tasks (keys like "web-12").
 A task is worked on by an executor (a caretaker instance) once its project is linked to one and the task is activated:
 from then on its status, checklist and branch come from the executor, and comments and title or objective edits are passed on to it.
-A task that is not on an executor (work done by people) has its status set by hand with task_set_status.
+A task that is not on an executor (work done by people) has its status and checklist set by hand with task_set_status and task_set_checklist; a checklist written before activation goes to the executor with the task.
 The tracker itself runs nothing. Agents, projects and their executor link are configured here.`;
 
 /** What a model needs of a task, without the tracker's bookkeeping. */
@@ -254,7 +255,7 @@ function buildServer(db: Db, actor: Actor): McpServer {
   );
   tool(
     'task_update',
-    "Change a task's title, objective, priority, labels, assignee or archived flag. Status, checklist and branch belong to the executor; see task_set_status for tasks not on one.",
+    "Change a task's title, objective, priority, labels, assignee or archived flag. Status, checklist and branch belong to the executor; see task_set_status and task_set_checklist for tasks not on one.",
     {
       key: z.string(),
       title: z.string().optional(),
@@ -296,6 +297,17 @@ function buildServer(db: Db, actor: Actor): McpServer {
     'Set the status of a task that is not on an executor, such as one people work on. A task sent to an executor takes its status from there: use task_activate or task_pause.',
     { key: z.string(), status: z.enum(TASK_STATUS_VALUES) },
     async (a, ctx) => taskOut(await setTaskStatus(ctx.db, ctx.actor, a.key, a.status)),
+  );
+  tool(
+    'task_set_checklist',
+    "Write the checklist of a task that is not on an executor: send the whole list in order. Items with an id (from task_get) keep it, items without one are added, items left out are removed; status defaults to the item's current one, or pending. The checklist goes to the executor with the task when it is activated, and from then on comes from there.",
+    {
+      key: z.string(),
+      checklist: z.array(
+        z.object({ id: z.string().optional(), text: z.string(), status: z.enum(CHECKLIST_STATUS_VALUES).optional() }),
+      ),
+    },
+    async (a, ctx) => taskOut(await setTaskChecklist(ctx.db, ctx.actor, a.key, a.checklist)),
   );
   tool(
     'task_pause',

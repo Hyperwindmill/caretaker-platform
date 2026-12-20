@@ -8,6 +8,7 @@
  * so a version bump is reviewed in one place.
  */
 import {
+  CHECKLIST_STATUSES,
   MESSAGE_TYPES,
   TASK_STATUSES,
   type ChecklistStatus,
@@ -27,6 +28,7 @@ export const TASK_MESSAGE_TYPES = [...MESSAGE_TYPES, 'handoff'] as unknown as [T
 
 /** The statuses as a non-empty tuple, the shape Postgres enums are declared with. */
 export const TASK_STATUS_VALUES = TASK_STATUSES as [TaskStatus, ...TaskStatus[]];
+export const CHECKLIST_STATUS_VALUES = CHECKLIST_STATUSES as [ChecklistStatus, ...ChecklistStatus[]];
 
 export interface ChecklistItem {
   id: string;
