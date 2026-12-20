@@ -1,0 +1,148 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { Plus, Search } from 'lucide-react';
+import { useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { api, type TaskStatus } from '../api';
+import { NewTaskDialog } from '../components/NewTaskDialog';
+import { PriorityLabel, Progress, StatusBadge } from '../components/bits';
+import { fullTime, relativeTime, STATUS_COLORS, STATUS_ORDER } from '../format';
+
+/** The task list: all tasks of the workspace, or one project's at /projects/:slug. */
+export function TasksPage() {
+  const { slug } = useParams();
+  const navigate = useNavigate();
+  const [statuses, setStatuses] = useState<TaskStatus[]>([]);
+  const [q, setQ] = useState('');
+  const [archived, setArchived] = useState(false);
+  const [creating, setCreating] = useState(false);
+
+  const project = useQuery({
+    queryKey: ['project', slug],
+    queryFn: () => api.project(slug!),
+    enabled: !!slug,
+  });
+  const tasks = useQuery({
+    queryKey: ['tasks', { slug, statuses, q, archived }],
+    queryFn: () => api.tasks({ project: slug, status: statuses, q, archived }),
+    placeholderData: keepPreviousData,
+  });
+
+  const toggle = (s: TaskStatus) =>
+    setStatuses((cur) => (cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s]));
+
+  const title = slug ? (project.data?.name ?? slug) : 'All tasks';
+
+  return (
+    <>
+      <header className="topbar">
+        <div>
+          {slug && (
+            <div className="topbar__crumbs">
+              <Link to="/projects">Projects</Link> /
+            </div>
+          )}
+          <h1 className="topbar__title">{title}</h1>
+        </div>
+        <div className="topbar__actions">
+          <div className="search">
+            <Search size={14} className="search__icon" />
+            <input
+              className="input"
+              placeholder="Search title or id"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </div>
+          <button className="btn btn--primary" onClick={() => setCreating(true)}>
+            <Plus size={14} /> New task
+          </button>
+        </div>
+      </header>
+
+      <div className="filters">
+        {STATUS_ORDER.map((s) => (
+          <button
+            key={s}
+            className={`filter-chip ${statuses.includes(s) ? 'filter-chip--on' : ''}`}
+            onClick={() => toggle(s)}
+          >
+            <span className="filter-chip__dot" style={{ background: STATUS_COLORS[s] }} />
+            {s}
+          </button>
+        ))}
+        <div className="filters__right">
+          <label className="checkbox-label">
+            <input type="checkbox" checked={archived} onChange={(e) => setArchived(e.target.checked)} />
+            Show archived
+          </label>
+        </div>
+      </div>
+
+      <div className="content">
+        {tasks.error ? (
+          <div className="empty">{tasks.error.message}</div>
+        ) : tasks.data?.length === 0 ? (
+          <div className="empty">
+            <div className="empty__title">No tasks here yet</div>
+            {statuses.length || q ? 'Nothing matches these filters.' : 'Create the first one with New task.'}
+          </div>
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th style={{ width: 110 }}>Id</th>
+                <th>Title</th>
+                <th style={{ width: 100 }}>Status</th>
+                <th style={{ width: 40 }} title="Priority">
+                  P
+                </th>
+                <th style={{ width: 150 }}>Assignee</th>
+                <th style={{ width: 130 }}>Checklist</th>
+                {!slug && <th style={{ width: 140 }}>Project</th>}
+                <th style={{ width: 110 }}>Updated</th>
+              </tr>
+            </thead>
+            <tbody>
+              {tasks.data?.map((t) => (
+                <tr
+                  key={t.id}
+                  className={t.archived ? 'row--archived' : undefined}
+                  onClick={() => navigate(`/tasks/${t.key}`)}
+                >
+                  <td>
+                    <span className="task-key">{t.key}</span>
+                  </td>
+                  <td>
+                    <span className="table__title">{t.title}</span>{' '}
+                    {t.labels.map((l) => (
+                      <span key={l} className="label-chip">
+                        {l}
+                      </span>
+                    ))}
+                  </td>
+                  <td>
+                    <StatusBadge status={t.status} />
+                  </td>
+                  <td>
+                    <PriorityLabel priority={t.priority} iconOnly />
+                  </td>
+                  <td className={t.assigneeAgentName || t.assigneeUserName ? undefined : 'faint'}>
+                    {t.assigneeAgentName ?? t.assigneeUserName ?? 'Unassigned'}
+                  </td>
+                  <td>
+                    <Progress items={t.checklist} />
+                  </td>
+                  {!slug && <td className="muted">{t.projectName}</td>}
+                  <td className="muted" title={fullTime(t.updatedAt)}>
+                    {relativeTime(t.updatedAt)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      {creating && <NewTaskDialog project={slug} onClose={() => setCreating(false)} />}
+    </>
+  );
+}

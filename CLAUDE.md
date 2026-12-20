@@ -1,0 +1,77 @@
+# CLAUDE.md
+
+Guidance for agents working in this repository. Keep it short and current: it
+describes how the code works now, not its history.
+
+## What this is
+
+A self-hosted team tracker. It is the **remote orchestrator** of caretaker's
+orchestration protocol v1: executors (caretaker instances, the caretaker-tasks
+board) poll it over outbound HTTPS and do the work with their own keys.
+
+Two rules shape everything:
+
+- **The tracker never executes and never calls an LLM.** No code runs user
+  commands, clones repositories or talks to a model provider.
+- **Every connection starts at the executor.** The tracker never opens a
+  connection to an executor, a machine or a repository.
+
+## Layout
+
+pnpm workspace, Node 26, TypeScript, ESM.
+
+- `apps/server` — Hono API + static host for the web build.
+  - `src/protocol/` — the **only** place that spells out protocol v1 shapes
+    (statuses, message types, envelopes). caretaker-cli will publish the
+    protocol as an npm package; this module then becomes a re-export of it.
+    Import protocol types from here, never redeclare them elsewhere.
+  - `src/db/schema.ts` — Drizzle schema. `drizzle/` holds the SQL migrations
+    (`pnpm -F @caretaker-platform/server db:generate` after a schema change;
+    hand-written SQL goes in a `--custom` migration).
+  - `src/services/` — data operations, one file per area. Services take a
+    `Db` and never touch HTTP.
+  - `src/app.ts` — routes. `src/auth/` — OIDC and secrets.
+- `apps/web` — React 19 + Vite, React Router, TanStack Query, plain CSS with
+  tokens in `src/styles.css` (dark, cyan accent: caretaker's look grown into a
+  portal). No component library.
+
+## Rules
+
+- **Workspace isolation is enforced by Postgres.** Every table holding team
+  data has `workspace_id` and a row-level security policy
+  (`drizzle/0001_row_level_security.sql`). Requests on behalf of a person run
+  through `inWorkspace()`: one transaction as role `caretaker_app` with
+  `app.workspace_id` set. A new team table needs `workspace_id`, a grant to
+  `caretaker_app` and a policy in a new migration, plus a case in
+  `src/db/rls.test.ts`. Only sign-in, session lookup and (later) executor
+  polling run outside `inWorkspace`, as the owner role.
+- **Ownership in protocol v1.** The tracker owns title, objective, priority,
+  labels, assignment. The executor owns status, checklist, branch and cycle
+  messages; the tracker only mirrors them. Do not make those editable in the
+  API.
+- **Every change leaves a trace.** Task edits write a `system` timeline
+  message with before/after. Configuration changes (projects, executors,
+  agents, later MCP admin tools) write `audit_log` with the client
+  (`web`, `mcp:<name>`).
+- **Secrets are stored hashed.** Session cookies, personal tokens and
+  executor tokens: SHA-256 only, shown once. No token can mint a token:
+  executor and personal tokens are created only from the web UI.
+- **Authentication is generic OIDC** (`openid-client`, code + PKCE). No
+  provider-specific code. Identity is issuer + subject, never email.
+  The first person to sign in owns the workspace.
+- **Custom fields** (`custom_fields`, `task_custom_values`) add to the primary
+  task fields and never replace them. Not exposed yet.
+
+## Commands
+
+```bash
+pnpm install
+pnpm test            # node:test via tsx; server tests on PGlite, no database needed
+pnpm typecheck
+pnpm build
+docker compose --profile keycloak up -d --build   # full stack with a dev Keycloak (dev/dev)
+```
+
+Tests sit next to the code as `*.test.ts`. Server tests use `createTestDb()`
+(`src/test/db.ts`, PGlite with all migrations) and `createFakeOidc()` for
+sign-in.
