@@ -30,9 +30,14 @@ cp .env.example .env
 docker compose --profile keycloak up -d --build
 ```
 
-Open http://localhost:8080 and sign in as `dev` / `dev` (the bundled
-development Keycloak, admin console at http://localhost:8081 as `admin` /
+Open http://localhost:9090 and sign in as `dev` / `dev` (the bundled
+development Keycloak, admin console at http://localhost:9091 as `admin` /
 `admin`). The first person to sign in owns the workspace.
+
+The tracker listens on port 9090 and the development Keycloak on 9091. To use
+other ports set `TRACKER_PORT` and `KEYCLOAK_PORT` in `.env`, with
+`PUBLIC_URL` and `OIDC_ISSUER` to match; the bundled realm only accepts the
+tracker at `localhost:9090` (and Vite at `localhost:5173`).
 
 ### With your own identity provider
 
@@ -82,7 +87,7 @@ Node 26 and pnpm 11.
 
 ```bash
 pnpm install
-docker compose --profile keycloak up -d db keycloak   # Postgres on the compose network, Keycloak on :8081
+docker compose --profile keycloak up -d db keycloak   # Postgres on the compose network, Keycloak on :9091
 ```
 
 The dev server needs Postgres reachable from the host: either add
@@ -93,11 +98,11 @@ The dev server needs Postgres reachable from the host: either add
 # apps/server
 DATABASE_URL=postgres://caretaker:caretaker@localhost:5432/caretaker \
 PUBLIC_URL=http://localhost:5173 \
-OIDC_ISSUER=http://localhost:8081/realms/caretaker \
+OIDC_ISSUER=http://localhost:9091/realms/caretaker \
 OIDC_CLIENT_ID=caretaker-platform OIDC_CLIENT_SECRET=dev-secret-change-me OIDC_ALLOW_HTTP=true \
 pnpm dev:server
 
-pnpm dev:web     # Vite on http://localhost:5173, proxies /api to :8080
+pnpm dev:web     # Vite on http://localhost:5173, proxies /api to :9090
 ```
 
 ```bash
