@@ -145,8 +145,10 @@ describe('MCP server', () => {
     const ex = await web('POST', '/api/executors', { name: 'Laptop' });
     await assert.rejects(call('project_link_executor', { project: 'web', executor: 'Laptop' }), /executor_project/);
     const linked = await call('project_link_executor', { project: 'web', executor: 'laptop', executor_project: 'acme' });
-    assert.equal(linked.executorId, ex.json.executor.id);
+    assert.equal(linked.defaultExecutorId, ex.json.executor.id);
+    assert.deepEqual(linked.executors, [{ executorId: ex.json.executor.id, executorProjectId: 'acme' }]);
     const task = await call('task_create', { project: 'web', title: 'Ship it', start: true });
+    assert.equal(task.executor, 'Laptop');
     const queued = await db
       .select()
       .from(envelopes)
@@ -156,6 +158,16 @@ describe('MCP server', () => {
     assert.equal(task.key, 'web-2');
     await assert.rejects(call('task_set_status', { key: 'web-2', status: 'done' }), /executor/);
     await assert.rejects(call('task_set_checklist', { key: 'web-2', checklist: [] }), /executor/);
+    // A second executor: a task can name it, the default can move to it.
+    const other = await web('POST', '/api/executors', { name: 'CI box' });
+    await call('project_link_executor', { project: 'web', executor: 'CI box', executor_project: 'ci' });
+    const there = await call('task_create', { project: 'web', title: 'Run nightly', start: true, executor: 'ci box' });
+    assert.equal(there.executor, 'CI box');
+    await assert.rejects(call('task_activate', { key: 'web-2', executor: 'CI box' }), /already starting on the executor/i);
+    const moved = await call('project_set_default_executor', { project: 'web', executor: 'CI box' });
+    assert.equal(moved.defaultExecutorId, other.json.executor.id);
+    const left = await call('project_unlink_executor', { project: 'web', executor: 'CI box' });
+    assert.equal(left.defaultExecutorId, ex.json.executor.id);
     // Tokens are made in the web interface only: no tool creates one.
     const { tools } = await client.listTools();
     assert.ok(!tools.some((t) => /token/.test(t.name)));

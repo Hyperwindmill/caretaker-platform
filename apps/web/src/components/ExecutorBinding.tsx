@@ -1,41 +1,60 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Server } from 'lucide-react';
+import { Server, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, type Project } from '../api';
 import { Dialog } from './Dialog';
 
 /**
- * The project's executor, in the project header: which connected executor
- * works on it, and which of that executor's projects it maps to.
+ * The project's executors, in the project header: which connected executors
+ * its tasks can go to, the project each one uses there, and the default a
+ * task goes to when it is activated without choosing.
  */
 export function ExecutorBinding({ project }: { project: Project }) {
   const qc = useQueryClient();
   const executors = useQuery({ queryKey: ['executors'], queryFn: api.executors });
   const [open, setOpen] = useState(false);
-  const [executorId, setExecutorId] = useState(project.executorId ?? '');
-  const [remoteId, setRemoteId] = useState(project.executorProjectId ?? '');
+  const [executorId, setExecutorId] = useState('');
+  const [remoteId, setRemoteId] = useState('');
 
-  const current = executors.data?.find((e) => e.id === project.executorId);
-  const usable = executors.data?.filter((e) => !e.revokedAt) ?? [];
-  const chosen = usable.find((e) => e.id === executorId);
+  const byId = new Map(executors.data?.map((e) => [e.id, e]));
+  const linked = new Set(project.executors.map((l) => l.executorId));
+  const addable = executors.data?.filter((e) => !e.revokedAt && !linked.has(e.id)) ?? [];
+  const chosen = addable.find((e) => e.id === executorId);
+  const fallback = project.executors.find((l) => l.executorId === project.defaultExecutorId);
+  const current = fallback ? byId.get(fallback.executorId) : undefined;
 
-  const save = useMutation({
-    mutationFn: () => api.bindProject(project.slug, executorId || null, executorId ? remoteId || null : null),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['project', project.slug] });
-      void qc.invalidateQueries({ queryKey: ['projects'] });
-      setOpen(false);
+  const saved = (p: Project) => {
+    qc.setQueryData(['project', project.slug], p);
+    void qc.invalidateQueries({ queryKey: ['projects'] });
+  };
+  const add = useMutation({
+    mutationFn: () => api.linkExecutor(project.slug, executorId, remoteId),
+    onSuccess: (p) => {
+      saved(p);
+      setExecutorId('');
+      setRemoteId('');
     },
   });
+  const remove = useMutation({ mutationFn: (id: string) => api.unlinkExecutor(project.slug, id), onSuccess: saved });
+  const makeDefault = useMutation({
+    mutationFn: (id: string) => api.setDefaultExecutor(project.slug, id),
+    onSuccess: saved,
+  });
+  const error = add.error ?? remove.error ?? makeDefault.error;
 
   return (
     <>
-      <button className="btn" onClick={() => setOpen(true)} title="The executor that works on this project">
+      <button className="btn" onClick={() => setOpen(true)} title="The executors that work on this project">
         <span className={`status-dot ${current?.online ? 'status-dot--online' : ''}`} />
-        {current ? (
+        {current && fallback ? (
           <>
-            {current.name} <span className="faint mono">/ {project.executorProjectId}</span>
+            {current.name} <span className="faint mono">/ {fallback.executorProjectId}</span>
+            {project.executors.length > 1 && <span className="faint">+{project.executors.length - 1}</span>}
+          </>
+        ) : project.executors.length > 0 ? (
+          <>
+            <Server size={13} /> {project.executors.length} executors
           </>
         ) : (
           <>
@@ -45,21 +64,67 @@ export function ExecutorBinding({ project }: { project: Project }) {
       </button>
       {open && (
         <Dialog
-          title="Executor for this project"
+          title="Executors for this project"
           onClose={() => setOpen(false)}
-          onSubmit={() => save.mutate()}
-          submitLabel="Save"
-          busy={save.isPending || (!!executorId && !remoteId)}
-          error={save.error?.message}
+          onSubmit={() => (chosen && remoteId ? add.mutate() : setOpen(false))}
+          submitLabel={chosen ? 'Link' : 'Done'}
+          busy={add.isPending || (!!chosen && !remoteId)}
+          error={error?.message}
         >
-          {usable.length === 0 ? (
+          {project.executors.length > 0 && (
+            <div className="list" style={{ marginBottom: 16 }}>
+              {project.executors.map((l) => {
+                const e = byId.get(l.executorId);
+                const isDefault = l.executorId === project.defaultExecutorId;
+                return (
+                  <div key={l.executorId} className="list__row">
+                    <span className={`status-dot ${e?.online ? 'status-dot--online' : ''}`} />
+                    <div style={{ minWidth: 0 }}>
+                      <strong>{e?.name ?? 'Executor'}</strong> <span className="faint mono">/ {l.executorProjectId}</span>
+                      {e?.revokedAt && <span className="faint"> (revoked)</span>}
+                    </div>
+                    <span style={{ marginLeft: 'auto' }} />
+                    {isDefault ? (
+                      <span className="badge" title="Tasks go here unless another executor is chosen">
+                        Default
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
+                        disabled={makeDefault.isPending || !!e?.revokedAt}
+                        onClick={() => makeDefault.mutate(l.executorId)}
+                      >
+                        Make default
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--icon"
+                      aria-label={`Remove ${e?.name ?? 'executor'}`}
+                      title="Remove from this project. Tasks already sent there stay on it."
+                      disabled={remove.isPending}
+                      onClick={() => remove.mutate(l.executorId)}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {executors.data && executors.data.filter((e) => !e.revokedAt).length === 0 ? (
             <p className="muted" style={{ marginTop: 0 }}>
               No executor is connected yet. <Link to="/executors">Connect one</Link> first.
+            </p>
+          ) : addable.length === 0 ? (
+            <p className="muted" style={{ marginTop: 0 }}>
+              Every connected executor is linked. <Link to="/executors">Connect another</Link> to add it.
             </p>
           ) : (
             <>
               <label className="field">
-                <span className="field__label">Executor</span>
+                <span className="field__label">{project.executors.length ? 'Add an executor' : 'Executor'}</span>
                 <select
                   className="select"
                   value={executorId}
@@ -68,8 +133,8 @@ export function ExecutorBinding({ project }: { project: Project }) {
                     setRemoteId('');
                   }}
                 >
-                  <option value="">None</option>
-                  {usable.map((e) => (
+                  <option value="">Choose…</option>
+                  {addable.map((e) => (
                     <option key={e.id} value={e.id}>
                       {e.name}
                       {e.online ? '' : ' (offline)'}
@@ -98,11 +163,15 @@ export function ExecutorBinding({ project }: { project: Project }) {
                     />
                   )}
                   <span className="field__hint">
-                    Tasks started here are created in this caretaker project, where its agents, repository and
+                    Tasks sent to {chosen.name} are created in this caretaker project, where its agents, repository and
                     phases apply.
                   </span>
                 </label>
               )}
+              <p className="faint" style={{ fontSize: 12, marginBottom: 0 }}>
+                Each task chooses its executor when it is activated, the default unless another is picked, and stays
+                on it.
+              </p>
             </>
           )}
         </Dialog>

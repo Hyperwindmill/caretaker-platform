@@ -2,7 +2,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from 'drizzle-orm';
 import { inWorkspace, type Db } from './client.js';
-import { members, projects, sessions, tasks, users, workspaces } from './schema.js';
+import { executors, members, projectExecutors, projects, sessions, tasks, users, workspaces } from './schema.js';
 import { createTestDb } from '../test/db.js';
 
 /** Drizzle wraps the driver error: match on the Postgres message underneath. */
@@ -62,6 +62,26 @@ describe('row-level security', () => {
     await assert.rejects(
       inWorkspace(db, wsA, (tx) => tx.insert(users).values({ oidcIssuer: 'i', oidcSubject: 'x', name: 'X' })),
       pgError(/permission denied/),
+    );
+  });
+
+  it('keeps project executor links inside their workspace', async () => {
+    const [beta] = await db.select().from(projects).where(sql`slug = 'beta'`);
+    const [ex, ex2] = await db
+      .insert(executors)
+      .values([
+        { workspaceId: wsB, name: 'B box', tokenHash: 'rls-test-1', prefix: 'cte_' },
+        { workspaceId: wsB, name: 'B box 2', tokenHash: 'rls-test-2', prefix: 'cte_' },
+      ])
+      .returning();
+    await db.insert(projectExecutors).values({ workspaceId: wsB, projectId: beta.id, executorId: ex.id, executorProjectId: 'b' });
+    assert.equal((await inWorkspace(db, wsA, (tx) => tx.select().from(projectExecutors))).length, 0);
+    assert.equal((await inWorkspace(db, wsB, (tx) => tx.select().from(projectExecutors))).length, 1);
+    await assert.rejects(
+      inWorkspace(db, wsA, (tx) =>
+        tx.insert(projectExecutors).values({ workspaceId: wsB, projectId: beta.id, executorId: ex2.id, executorProjectId: 'x' }),
+      ),
+      pgError(/row-level security/),
     );
   });
 

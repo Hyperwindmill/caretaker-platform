@@ -1,10 +1,34 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { auditLog, projects } from '../db/schema.js';
+import { auditLog, projectExecutors, projects } from '../db/schema.js';
 import type { Principal } from './auth.js';
 import { badRequest, conflict, notFound } from './errors.js';
 
 export type Project = typeof projects.$inferSelect;
+
+/** An executor linked to a project, with the project id its tasks go to there. */
+export interface ProjectExecutorLink {
+  executorId: string;
+  executorProjectId: string;
+}
+
+/** What the API shows of a project: the row and its linked executors, oldest first. */
+export type ProjectView = Project & { executors: ProjectExecutorLink[] };
+
+export async function toProjectViews(db: Db, rows: Project[]): Promise<ProjectView[]> {
+  if (rows.length === 0) return [];
+  const links = await db
+    .select()
+    .from(projectExecutors)
+    .where(inArray(projectExecutors.projectId, rows.map((p) => p.id)))
+    .orderBy(asc(projectExecutors.createdAt));
+  return rows.map((p) => ({
+    ...p,
+    executors: links
+      .filter((l) => l.projectId === p.id)
+      .map((l) => ({ executorId: l.executorId, executorProjectId: l.executorProjectId })),
+  }));
+}
 
 /** Same rule as caretaker's project slugs: lowercase, digits, dashes, starts with a letter. */
 export const SLUG_RE = /^[a-z][a-z0-9-]{0,39}$/;
@@ -29,7 +53,7 @@ export async function listProjects(db: Db, workspaceId: string, includeArchived 
   const where = includeArchived
     ? eq(projects.workspaceId, workspaceId)
     : and(eq(projects.workspaceId, workspaceId), eq(projects.archived, false));
-  return db.select().from(projects).where(where).orderBy(asc(projects.name));
+  return toProjectViews(db, await db.select().from(projects).where(where).orderBy(asc(projects.name)));
 }
 
 export async function getProject(db: Db, workspaceId: string, slug: string): Promise<Project> {
@@ -39,6 +63,11 @@ export async function getProject(db: Db, workspaceId: string, slug: string): Pro
     .where(and(eq(projects.workspaceId, workspaceId), eq(projects.slug, slug)));
   if (!row) throw notFound(`Project ${slug}`);
   return row;
+}
+
+export async function getProjectView(db: Db, workspaceId: string, slug: string): Promise<ProjectView> {
+  const [view] = await toProjectViews(db, [await getProject(db, workspaceId, slug)]);
+  return view;
 }
 
 export async function createProject(db: Db, actor: Actor, input: ProjectInput): Promise<Project> {

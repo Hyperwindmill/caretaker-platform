@@ -29,6 +29,27 @@
       "when": 1797806159598,
       "tag": "0003_executor_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797810649001,
+      "tag": "0004_project_executors",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797810655933,
+      "tag": "0005_project_executors_data",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797810656926,
+      "tag": "0006_drop_project_executor",
+      "breakpoints": true
     }
   ]
 }

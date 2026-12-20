@@ -8,8 +8,22 @@ import { CHECKLIST_STATUS_VALUES, TASK_STATUS_VALUES } from '../protocol/index.j
 import { AGENT_ROLES, createAgent, deleteAgent, getAgent, listAgents, updateAgent } from '../services/agents.js';
 import { ServiceError, badRequest, notFound } from '../services/errors.js';
 import { listExecutors } from '../services/executors.js';
-import { activateTask, bindProject, pauseTask } from '../services/orchestrator.js';
-import { createProject, getProject, listProjects, updateProject, type Actor } from '../services/projects.js';
+import {
+  activateTask,
+  linkExecutor,
+  pauseTask,
+  setDefaultExecutor,
+  unlinkExecutor,
+} from '../services/orchestrator.js';
+import {
+  createProject,
+  getProject,
+  getProjectView,
+  listProjects,
+  toProjectViews,
+  updateProject,
+  type Actor,
+} from '../services/projects.js';
 import { setTaskChecklist } from '../services/checklist.js';
 import { commentOnTask, editTask } from '../services/task_actions.js';
 import { createTask, getTask, listMessages, listTasks, PRIORITIES, setTaskStatus, type TaskView } from '../services/tasks.js';
@@ -24,10 +38,10 @@ const VERSION: string = (() => {
 })();
 
 const INSTRUCTIONS = `Caretaker Platform is a team tracker. Projects hold tasks (keys like "web-12").
-A task is worked on by an executor (a caretaker instance) once its project is linked to one and the task is activated:
+A task is worked on by an executor (a caretaker instance) once its project is linked to one and the task is activated. A project can have several executors and a default one; a task goes to the one named at activation, or the default, and stays there:
 from then on its status, checklist and branch come from the executor, and comments and title or objective edits are passed on to it.
 A task that is not on an executor (work done by people) has its status and checklist set by hand with task_set_status and task_set_checklist; a checklist written before activation goes to the executor with the task.
-The tracker itself runs nothing. Agents, projects and their executor link are configured here.`;
+The tracker itself runs nothing. Agents, projects and their executors are configured here.`;
 
 /** What a model needs of a task, without the tracker's bookkeeping. */
 function taskOut(t: TaskView) {
@@ -44,6 +58,7 @@ function taskOut(t: TaskView) {
     branch: t.branch,
     pullRequestUrl: t.pullRequestUrl,
     blockedReason: t.blockedReason,
+    executor: t.executorName,
     onExecutor: t.executorTaskId,
     archived: t.archived,
     createdAt: t.createdAt,
@@ -92,6 +107,14 @@ function buildServer(db: Db, actor: Actor): McpServer {
   };
   const read = { readOnlyHint: true };
 
+  /** An executor by id, or by name among those not revoked. */
+  const executorId = async (ctx: Ctx, ref: string) => {
+    const all = await listExecutors(ctx.db, ctx.workspaceId);
+    const ex =
+      all.find((e) => e.id === ref) ?? all.find((e) => !e.revokedAt && e.name.toLowerCase() === ref.toLowerCase());
+    if (!ex) throw notFound(`Executor ${ref}`);
+    return ex.id;
+  };
   const agentId = async (ctx: Ctx, ref: string | null | undefined) =>
     ref === undefined ? undefined : ref === null || ref === '' ? null : (await getAgent(ctx.db, ctx.workspaceId, ref)).id;
 
@@ -99,7 +122,7 @@ function buildServer(db: Db, actor: Actor): McpServer {
 
   tool(
     'project_list',
-    'List the projects, with their executor link.',
+    'List the projects, with their executors (each with its project id there) and the default one.',
     { include_archived: z.boolean().optional() },
     async (a, ctx) => listProjects(ctx.db, ctx.workspaceId, a.include_archived),
     read,
@@ -108,7 +131,7 @@ function buildServer(db: Db, actor: Actor): McpServer {
     'project_get',
     'One project by slug.',
     { project: z.string().describe('Project slug') },
-    async (a, ctx) => getProject(ctx.db, ctx.workspaceId, a.project),
+    async (a, ctx) => getProjectView(ctx.db, ctx.workspaceId, a.project),
     read,
   );
   tool(
@@ -121,14 +144,16 @@ function buildServer(db: Db, actor: Actor): McpServer {
       repository_url: z.string().optional(),
       default_branch: z.string().optional(),
     },
-    async (a, ctx) =>
-      createProject(ctx.db, ctx.actor, {
+    async (a, ctx) => {
+      const project = await createProject(ctx.db, ctx.actor, {
         slug: a.slug,
         name: a.name,
         description: a.description,
         repositoryUrl: a.repository_url,
         defaultBranch: a.default_branch,
-      }),
+      });
+      return (await toProjectViews(ctx.db, [project]))[0];
+    },
   );
   tool(
     'project_update',
@@ -141,39 +166,46 @@ function buildServer(db: Db, actor: Actor): McpServer {
       default_branch: z.string().nullable().optional(),
       archived: z.boolean().optional(),
     },
-    async (a, ctx) =>
-      updateProject(ctx.db, ctx.actor, a.project, {
+    async (a, ctx) => {
+      await updateProject(ctx.db, ctx.actor, a.project, {
         name: a.name,
         description: a.description,
         repositoryUrl: a.repository_url,
         defaultBranch: a.default_branch,
         archived: a.archived,
-      }),
+      });
+      return getProjectView(ctx.db, ctx.workspaceId, a.project);
+    },
   );
   tool(
     'project_link_executor',
-    "Link a project to an executor and to the executor's project its tasks go to (see executor_list for both). Pass executor null to unlink.",
+    "Link an executor to a project, with the executor's project its tasks go to (see executor_list for both), or change that project. A project can have several executors; the first one linked becomes the default.",
     {
       project: z.string().describe('Project slug'),
-      executor: z.string().nullable().describe('Executor id or name, or null'),
-      executor_project: z.string().optional().describe("The project id on the executor (from executor_list's remoteProjects)"),
+      executor: z.string().describe('Executor id or name'),
+      executor_project: z.string().describe("The project id on the executor (from executor_list's remoteProjects)"),
+      default: z.boolean().optional().describe('Make it the default executor of the project'),
     },
-    async (a, ctx) => {
-      let executorId: string | null = null;
-      if (a.executor) {
-        const all = await listExecutors(ctx.db, ctx.workspaceId);
-        const ex =
-          all.find((e) => e.id === a.executor) ??
-          all.find((e) => !e.revokedAt && e.name.toLowerCase() === a.executor!.toLowerCase());
-        if (!ex) throw notFound(`Executor ${a.executor}`);
-        executorId = ex.id;
-        if (!a.executor_project) throw badRequest('executor_project is required to link an executor');
-      }
-      return bindProject(ctx.db, ctx.actor, a.project, {
-        executorId,
-        executorProjectId: executorId ? a.executor_project! : null,
-      });
-    },
+    async (a, ctx) =>
+      linkExecutor(ctx.db, ctx.actor, a.project, {
+        executorId: await executorId(ctx, a.executor),
+        executorProjectId: a.executor_project,
+        makeDefault: a.default,
+      }),
+  );
+  tool(
+    'project_unlink_executor',
+    'Remove an executor from a project. Tasks already sent to it stay there. If it was the default, the next linked executor becomes the default.',
+    { project: z.string().describe('Project slug'), executor: z.string().describe('Executor id or name') },
+    async (a, ctx) => unlinkExecutor(ctx.db, ctx.actor, a.project, await executorId(ctx, a.executor)),
+    { destructiveHint: true },
+  );
+  tool(
+    'project_set_default_executor',
+    'Choose which of the executors linked to a project a task goes to when none is named at activation. Null clears it.',
+    { project: z.string().describe('Project slug'), executor: z.string().nullable().describe('Executor id or name, or null') },
+    async (a, ctx) =>
+      setDefaultExecutor(ctx.db, ctx.actor, a.project, a.executor ? await executorId(ctx, a.executor) : null),
   );
 
   // --- Tasks ----------------------------------------------------------------
@@ -232,7 +264,7 @@ function buildServer(db: Db, actor: Actor): McpServer {
   );
   tool(
     'task_create',
-    'Create a task in a project. With start, it is also sent to the project\'s executor to be worked on.',
+    "Create a task in a project. With start, it is also sent to an executor to be worked on: the one named, or the project's default.",
     {
       project: z.string().describe('Project slug'),
       title: z.string(),
@@ -241,6 +273,7 @@ function buildServer(db: Db, actor: Actor): McpServer {
       labels: z.array(z.string()).optional(),
       assignee: z.string().optional().describe('Agent id or name'),
       start: z.boolean().optional(),
+      executor: z.string().optional().describe('With start: executor id or name, among those linked to the project'),
     },
     async (a, ctx) => {
       const task = await createTask(ctx.db, ctx.actor, a.project, {
@@ -250,7 +283,9 @@ function buildServer(db: Db, actor: Actor): McpServer {
         labels: a.labels,
         assigneeAgentId: await agentId(ctx, a.assignee),
       });
-      return taskOut(a.start ? await activateTask(ctx.db, ctx.actor, task.key) : task);
+      if (!a.start) return taskOut(task);
+      const opts = a.executor ? { executorId: await executorId(ctx, a.executor) } : {};
+      return taskOut(await activateTask(ctx.db, ctx.actor, task.key, opts));
     },
   );
   tool(
@@ -288,9 +323,15 @@ function buildServer(db: Db, actor: Actor): McpServer {
   );
   tool(
     'task_activate',
-    "Start a task on its project's executor, or resume a paused or blocked one.",
-    { key: z.string() },
-    async (a, ctx) => taskOut(await activateTask(ctx.db, ctx.actor, a.key)),
+    "Start a task on an executor, or resume a paused or blocked one. The first time, it goes to the executor named (one linked to the project) or the project's default; once there it stays on that executor.",
+    {
+      key: z.string(),
+      executor: z.string().optional().describe('Executor id or name; only for a task not sent yet'),
+    },
+    async (a, ctx) =>
+      taskOut(
+        await activateTask(ctx.db, ctx.actor, a.key, a.executor ? { executorId: await executorId(ctx, a.executor) } : {}),
+      ),
   );
   tool(
     'task_set_status',

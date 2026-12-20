@@ -42,7 +42,11 @@ pnpm workspace, Node 26, TypeScript, ESM.
     comments and edits, and reads back projects, tasks and messages
     (`sync-*` envelopes, scheduled by the poll itself). Mirrored messages are
     deduplicated by the executor's message id; a forwarded comment is linked
-    to its copy instead of being stored twice.
+    to its copy instead of being stored twice. A project links several
+    executors (`project_executors`, each with its project id there) and has
+    a default; a task picks one at activation and keeps it
+    (`tasks.executorId` + `executorProjectId`): v1 tasks live in that
+    executor's store.
   - `src/mcp/server.ts` — the MCP server at `/mcp`: Streamable HTTP,
     stateless (one server per request), JSON responses, `Bearer ctp_…`
     personal token (`services/tokens.ts`). Each tool call runs in its own

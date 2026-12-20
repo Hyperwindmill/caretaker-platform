@@ -24,6 +24,13 @@ export function TaskPage() {
     refetchInterval: live ? 5000 : false,
   });
   const executors = useQuery({ queryKey: ['executors'], queryFn: api.executors });
+  const project = useQuery({
+    queryKey: ['project', task.data?.projectSlug],
+    queryFn: () => api.project(task.data!.projectSlug),
+    enabled: !!task.data && !task.data.executorTaskId,
+  });
+  // Which of the project's executors a task not sent yet goes to; empty means the default.
+  const [target, setTarget] = useState('');
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
   const [editing, setEditing] = useState<false | 'title' | 'objective'>(false);
   const [order, setOrder] = useTimelineOrder();
@@ -39,7 +46,7 @@ export function TaskPage() {
 
   const control = useMutation({
     mutationFn: (action: 'activate' | 'pause' | { status: TaskStatus }) =>
-      action === 'activate' ? api.activate(key) : action === 'pause' ? api.pause(key) : api.setStatus(key, action.status),
+      action === 'activate' ? api.activate(key, target || undefined) : action === 'pause' ? api.pause(key) : api.setStatus(key, action.status),
     onSuccess: (t) => {
       qc.setQueryData(['task', key], t);
       void qc.invalidateQueries({ queryKey: ['messages', key] });
@@ -53,6 +60,10 @@ export function TaskPage() {
   // Until the task is sent to an executor, its status is the people's to move.
   const manual = !t.executorId;
   const canActivate = t.executorTaskId ? CAN_ACTIVATE.includes(t.status) : manual && t.status !== 'done';
+  // A task not created on an executor yet can go to any of its project's executors.
+  const choices = !t.executorTaskId && canActivate ? (project.data?.executors ?? []) : [];
+  const preselected = t.executorId ?? project.data?.defaultExecutorId ?? '';
+  const executorName = (id: string) => executors.data?.find((e) => e.id === id)?.name ?? 'Executor';
 
   return (
     <>
@@ -67,12 +78,35 @@ export function TaskPage() {
           <span className="faint" title={fullTime(t.updatedAt)}>
             Updated {relativeTime(t.updatedAt)}
           </span>
+          {choices.length > 1 && (
+            <select
+              className="select select--inline"
+              aria-label="Executor"
+              title="The executor the task is sent to. It stays there."
+              value={target || preselected}
+              onChange={(e) => setTarget(e.target.value)}
+            >
+              {!preselected && <option value="">Choose an executor…</option>}
+              {choices.map((l) => (
+                <option key={l.executorId} value={l.executorId}>
+                  {executorName(l.executorId)} / {l.executorProjectId}
+                  {l.executorId === project.data?.defaultExecutorId ? ' (default)' : ''}
+                </option>
+              ))}
+            </select>
+          )}
           {canActivate && (
             <button
               className="btn btn--primary"
               onClick={() => control.mutate('activate')}
-              disabled={control.isPending}
-              title="Start the task on the project's executor"
+              disabled={control.isPending || (choices.length > 1 && !(target || preselected))}
+              title={
+                t.executorTaskId
+                  ? `Resume the task on ${t.executorName ?? 'its executor'}`
+                  : choices.length === 1
+                    ? `Send the task to ${executorName(choices[0].executorId)}`
+                    : 'Send the task to the chosen executor'
+              }
             >
               <Play size={13} /> {t.executorTaskId ? 'Resume' : 'Activate'}
             </button>
@@ -228,7 +262,7 @@ export function TaskPage() {
               <span className="props__value">
                 {t.executorId ? (
                   <>
-                    {executors.data?.find((e) => e.id === t.executorId)?.name ?? 'Executor'}
+                    {t.executorName ?? 'Executor'}
                     {t.executorTaskId && <span className="mono faint"> · {t.executorTaskId}</span>}
                   </>
                 ) : (
