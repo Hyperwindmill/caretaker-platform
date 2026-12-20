@@ -21,6 +21,7 @@ import { listAgents } from './services/agents.js';
 import { createProject, getProject, listProjects, updateProject, type Actor } from './services/projects.js';
 import { createTask, getTask, listMessages, listTasks, parseStatuses, PRIORITIES, setTaskStatus } from './services/tasks.js';
 import { commentOnTask, editTask } from './services/task_actions.js';
+import { setTaskChecklist } from './services/checklist.js';
 import {
   activateTask,
   bindProject,
@@ -30,7 +31,7 @@ import {
   poll,
   register,
 } from './services/orchestrator.js';
-import { PROTOCOL_VERSION, TASK_STATUS_VALUES } from './protocol/index.js';
+import { CHECKLIST_STATUS_VALUES, PROTOCOL_VERSION, TASK_STATUS_VALUES } from './protocol/index.js';
 import { createPersonalToken, listPersonalTokens, revokePersonalToken } from './services/tokens.js';
 import { handleMcp } from './mcp/server.js';
 
@@ -264,6 +265,17 @@ export function createApp(opts: AppOptions) {
   api.put('/tasks/:key/status', async (c) => {
     const { status } = await body(c, z.object({ status: z.enum(TASK_STATUS_VALUES) }));
     return c.json({ task: await setTaskStatus(c.get('db'), actor(c), c.req.param('key'), status) });
+  });
+  api.put('/tasks/:key/checklist', async (c) => {
+    const { checklist } = await body(
+      c,
+      z.object({
+        checklist: z.array(
+          z.object({ id: z.string().optional(), text: z.string(), status: z.enum(CHECKLIST_STATUS_VALUES).optional() }),
+        ),
+      }),
+    );
+    return c.json({ task: await setTaskChecklist(c.get('db'), actor(c), c.req.param('key'), checklist) });
   });
   api.get('/tasks/:key/messages', async (c) => {
     const messages = await listMessages(c.get('db'), c.get('principal').workspaceId, c.req.param('key'), {

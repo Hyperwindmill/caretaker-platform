@@ -714,6 +714,56 @@ code,
   text-decoration: line-through;
 }
 
+.checklist--editable li {
+  align-items: center;
+  padding: 2px 0;
+}
+
+.checklist__toggle {
+  display: flex;
+  padding: 3px;
+  margin: 0 -3px;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.checklist__toggle:hover:not(:disabled) {
+  background: oklch(1 0 0 / 0.06);
+}
+
+.checklist--editable .checklist__icon {
+  margin-top: 0;
+}
+
+.checklist__text {
+  flex: 1;
+  min-width: 0;
+  cursor: text;
+}
+
+.checklist__input {
+  flex: 1;
+  padding: 3px 8px;
+}
+
+.checklist__remove {
+  opacity: 0;
+  transition: var(--transition-fast);
+}
+
+.checklist li:hover .checklist__remove,
+.checklist__remove:focus-visible {
+  opacity: 1;
+}
+
+.checklist__add {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
 .notice-banner {
   padding: 10px 14px;
   border-radius: var(--radius-md);

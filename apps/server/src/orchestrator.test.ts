@@ -101,6 +101,11 @@ describe('orchestrator protocol v1', () => {
     );
     const bound = await web('PUT', '/api/projects/api/executor', { executorId, executorProjectId: 'acme' });
     assert.equal(bound.json.project.executorProjectId, 'acme');
+    // A checklist written before the task leaves goes with it.
+    const list = await web('PUT', '/api/tasks/api-1/checklist', {
+      checklist: [{ text: 'Pick the columns' }, { text: 'Write the endpoint', status: 'in_progress' }],
+    });
+    assert.equal(list.status, 200);
   });
 
   it('creates the task on the executor and mirrors what comes back', async () => {
@@ -110,7 +115,16 @@ describe('orchestrator protocol v1', () => {
     const create = p.json.messages.find((m: any) => m.path === '/api/projects/acme/tasks');
     assert.ok(create);
     assert.equal(create.method, 'POST');
-    assert.deepEqual(create.body, { title: 'Add CSV export', objective: 'Export tasks', startActive: true });
+    assert.deepEqual(create.body, {
+      title: 'Add CSV export',
+      objective: 'Export tasks',
+      startActive: true,
+      checklist: [
+        { text: 'Pick the columns', status: 'pending' },
+        { text: 'Write the endpoint', status: 'in_progress' },
+      ],
+    });
+    assert.equal((await web('PUT', '/api/tasks/api-1/checklist', { checklist: [] })).status, 409, 'on its way');
 
     await pollWith([
       {
@@ -125,12 +139,21 @@ describe('orchestrator protocol v1', () => {
             title: 'Add CSV export',
             objective: 'Export tasks',
             status: 'planning',
-            checklist: [],
+            checklist: [
+              { id: 'c1', text: 'Pick the columns', status: 'pending', order: 0 },
+              { id: 'c2', text: 'Write the endpoint', status: 'in_progress', order: 1 },
+            ],
           },
         },
       },
     ]);
     const t = await web('GET', '/api/tasks/api-1');
+    assert.deepEqual(
+      t.json.task.checklist.map((i: any) => i.id),
+      ['c1', 'c2'],
+      "the executor's ids replace the tracker's",
+    );
+    assert.equal((await web('PUT', '/api/tasks/api-1/checklist', { checklist: [] })).status, 409);
     assert.equal(t.json.task.status, 'planning');
     assert.equal(t.json.task.executorTaskId, 'acme-7');
     // The executor owns the status now: a person activates or pauses instead.

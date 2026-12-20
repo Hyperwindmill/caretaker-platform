@@ -118,6 +118,11 @@ describe('MCP server', () => {
     const moved = await call('task_set_status', { key: 'web-1', status: 'reviewing' });
     assert.equal(moved.status, 'reviewing');
     await call('task_set_status', { key: 'web-1', status: 'draft' });
+    const written = await call('task_set_checklist', { key: 'web-1', checklist: [{ text: 'Add the button' }] });
+    assert.deepEqual(
+      written.checklist.map((i: any) => [i.text, i.status]),
+      [['Add the button', 'pending']],
+    );
 
     const gone = await call('agent_delete', { agent: 'Builder' });
     assert.equal(gone.deleted, 'Builder');
@@ -150,6 +155,7 @@ describe('MCP server', () => {
     assert.equal(queued[0].path, '/api/projects/acme/tasks');
     assert.equal(task.key, 'web-2');
     await assert.rejects(call('task_set_status', { key: 'web-2', status: 'done' }), /executor/);
+    await assert.rejects(call('task_set_checklist', { key: 'web-2', checklist: [] }), /executor/);
     // Tokens are made in the web interface only: no tool creates one.
     const { tools } = await client.listTools();
     assert.ok(!tools.some((t) => /token/.test(t.name)));

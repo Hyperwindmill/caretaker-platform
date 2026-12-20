@@ -207,6 +207,64 @@ describe('tracker API', () => {
     assert.equal((await call('PUT', '/api/tasks/nope-1/status', { status: 'done' })).status, 404);
   });
 
+  it('lets a person write the checklist of a task no executor works on', async () => {
+    const created = await call('POST', '/api/projects/api/tasks', { title: 'Prepare the launch' });
+    const key = created.json.task.key;
+    const put = (checklist: unknown) => call('PUT', `/api/tasks/${key}/checklist`, { checklist });
+    const a = await put([{ text: ' Write the post ' }, { text: 'Record the demo', status: 'in_progress' }]);
+    assert.equal(a.status, 200);
+    const [post, demo] = a.json.task.checklist;
+    assert.deepEqual(
+      a.json.task.checklist.map((i: any) => [i.text, i.status]),
+      [
+        ['Write the post', 'pending'],
+        ['Record the demo', 'in_progress'],
+      ],
+    );
+    assert.ok(post.id && demo.id && post.id !== demo.id);
+    // Reorder, tick one, keep the other's status, add a third.
+    const b = await put([{ id: demo.id, text: 'Record the demo' }, { id: post.id, text: 'Write the post', status: 'done' }, { text: 'Tweet' }]);
+    assert.deepEqual(
+      b.json.task.checklist.map((i: any) => [i.id === demo.id || i.id === post.id ? i.id : 'new', i.status]),
+      [
+        [demo.id, 'in_progress'],
+        [post.id, 'done'],
+        ['new', 'pending'],
+      ],
+    );
+    assert.equal((await put(b.json.task.checklist)).status, 200, 'no-op');
+    const c = await put([{ id: post.id, text: 'Write the post', status: 'done' }]);
+    assert.equal(c.json.task.checklist.length, 1);
+
+    assert.equal((await put([{ text: '  ' }])).status, 400);
+    assert.equal((await put([{ id: 'nope', text: 'x' }])).status, 400);
+    assert.equal((await put([{ id: post.id, text: 'x' }, { id: post.id, text: 'y' }])).status, 400);
+    assert.equal((await put([{ text: 'x', status: 'finished' }])).status, 400);
+    assert.equal((await call('PUT', '/api/tasks/nope-1/checklist', { checklist: [] })).status, 404);
+
+    const events = async () =>
+      (await call('GET', `/api/tasks/${key}/messages`)).json.messages.filter((m: any) => m.meta?.event === 'checklist');
+    // Quick edits by the same person are one entry, from where they started.
+    const merged = await events();
+    assert.deepEqual(
+      merged.map((m: any) => [m.content, m.meta.before.length, m.meta.after.length, m.meta.client]),
+      [['Ada added 1 checklist item.', 0, 1, 'web']],
+    );
+    // An edit older than the window stays; the next one is new.
+    await db
+      .update(taskMessages)
+      .set({ createdAt: new Date(Date.now() - 2 * 60_000) })
+      .where(sql`${taskMessages.meta}->>'event' = 'checklist'`);
+    await put([{ id: post.id, text: 'Write the post', status: 'pending' }]);
+    assert.deepEqual(
+      (await events()).map((m: any) => m.content),
+      ['Ada added 1 checklist item.', 'Ada reopened 1 checklist item.'],
+    );
+    // Undoing it at once leaves no trace.
+    await put([{ id: post.id, text: 'Write the post', status: 'done' }]);
+    assert.equal((await events()).length, 1);
+  });
+
   it('creates an executor token once, lists it without secrets, revokes it', async () => {
     const r = await call('POST', '/api/executors', { name: 'Ada workstation' });
     assert.equal(r.status, 201);
