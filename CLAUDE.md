@@ -43,6 +43,14 @@ pnpm workspace, Node 26, TypeScript, ESM.
     (`sync-*` envelopes, scheduled by the poll itself). Mirrored messages are
     deduplicated by the executor's message id; a forwarded comment is linked
     to its copy instead of being stored twice.
+  - `src/mcp/server.ts` — the MCP server at `/mcp`: Streamable HTTP,
+    stateless (one server per request), JSON responses, `Bearer ctp_…`
+    personal token (`services/tokens.ts`). Each tool call runs in its own
+    `inWorkspace` transaction as the token's owner, with client
+    `mcp:<token name>`. Tools call the same services as the web routes
+    (`services/task_actions.ts` holds what both do to a task, forwarding to
+    the executor included); a `ServiceError` becomes a tool error. Agents are
+    configured only here.
 - `apps/web` — React 19 + Vite, React Router, TanStack Query, plain CSS with
   tokens in `src/styles.css` (dark, cyan accent: caretaker's look grown into a
   portal). No component library.

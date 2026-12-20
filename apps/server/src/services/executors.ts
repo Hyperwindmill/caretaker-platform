@@ -1,6 +1,6 @@
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { agents, auditLog, executors } from '../db/schema.js';
+import { auditLog, executors } from '../db/schema.js';
 import { newSecret, sha256 } from '../auth/crypto.js';
 import type { Actor } from './projects.js';
 import { badRequest, notFound } from './errors.js';
@@ -80,8 +80,4 @@ export async function revokeExecutor(db: Db, actor: Actor, id: string): Promise<
     targetId: id,
   });
   return toExecutorView(row);
-}
-
-export async function listAgents(db: Db, workspaceId: string) {
-  return db.select().from(agents).where(eq(agents.workspaceId, workspaceId)).orderBy(asc(agents.name));
 }
