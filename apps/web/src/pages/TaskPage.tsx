@@ -524,7 +524,7 @@ function author(m: TaskMessage): string {
 function cycleLabel(m: TaskMessage): string | null {
   const meta = (m.meta ?? {}) as { cycleRole?: string; cycleOutcome?: string };
   if (m.type !== 'cycle' || !meta.cycleRole) return null;
-  return meta.cycleOutcome ? `${meta.cycleRole} · ${meta.cycleOutcome}` : meta.cycleRole;
+  return meta.cycleOutcome ? `${meta.cycleRole} cycle: ${meta.cycleOutcome}` : `${meta.cycleRole} cycle`;
 }
 
 /**
@@ -579,6 +579,15 @@ function Timeline({ messages, order }: { messages: TaskMessage[]; order: Timelin
             <Info size={13} className="timeline__system-icon" />
             <span>{m.content}</span>
             {count > 1 && <span className="label-chip">×{count}</span>}
+            <span className="faint">· {relativeTime(m.createdAt)}</span>
+          </div>
+        ) : m.type === 'cycle' && !m.content.trim() ? (
+          // A cycle carries no text of its own: who ran which role, and how it ended.
+          <div key={m.id} className="timeline__system" title={fullTime(m.createdAt)}>
+            <Info size={13} className="timeline__system-icon" />
+            <span>
+              {author(m)} · {cycleLabel(m) ?? 'cycle'}
+            </span>
             <span className="faint">· {relativeTime(m.createdAt)}</span>
           </div>
         ) : (

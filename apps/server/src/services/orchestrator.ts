@@ -220,7 +220,15 @@ async function scheduleSync(tx: Tx, executor: Executor, now: Date) {
     if (await hasPending(tx, executor.id, purpose)) continue;
     await enqueue(tx, executor, { purpose, method: 'GET', path: `/api/projects/${encodeURIComponent(pid)}/tasks` });
   }
-  for (const t of moving) {
+  // A task can turn done before its last cycle's outcome was read: its thread is read until it was.
+  const openCycles = await tx
+    .selectDistinct({ taskId: taskMessages.taskId })
+    .from(taskMessages)
+    .innerJoin(tasks, eq(tasks.id, taskMessages.taskId))
+    .where(and(eq(tasks.executorId, executor.id), eq(taskMessages.type, 'cycle'), sql`${taskMessages.meta}->>'cycleOutcome' = 'running'`));
+  const open = new Set(openCycles.map((r) => r.taskId));
+  for (const t of mirrored) {
+    if (!moving.includes(t) && !(t.status === 'done' && open.has(t.id))) continue;
     if (await hasPending(tx, executor.id, 'sync-messages', t.id)) continue;
     const after = t.executorCursor ? `&after=${encodeURIComponent(t.executorCursor)}` : '';
     await enqueue(tx, executor, {
@@ -333,15 +341,21 @@ async function recordResult(tx: Tx, executor: Executor, result: MessageResult) {
   if (env.purpose === 'sync-messages' && task) {
     const list = z.array(z.unknown()).safeParse(result.body);
     if (!list.success) return;
+    // `cursor` pages through the thread; `kept` is where the next round starts again:
+    // before the first cycle still running, whose outcome only a later read can bring.
     let cursor = task.executorCursor;
+    let kept = task.executorCursor;
+    let held = false;
     for (const item of list.data) {
       const m = remoteMessage.safeParse(item);
       if (!m.success) continue;
+      if (m.data.messageType === 'cycle' && m.data.cycleOutcome === 'running') held = true;
       cursor = String(m.data.id);
+      if (!held) kept = cursor;
       await mirrorMessage(tx, task, m.data, executor);
     }
-    if (cursor !== task.executorCursor) {
-      await tx.update(tasks).set({ executorCursor: cursor }).where(eq(tasks.id, task.id));
+    if (kept !== task.executorCursor) {
+      await tx.update(tasks).set({ executorCursor: kept }).where(eq(tasks.id, task.id));
     }
     // A full page means more is waiting: ask for the next one now.
     if (list.data.length >= MESSAGE_PAGE && task.executorTaskId) {
@@ -430,10 +444,20 @@ async function mirrorMessage(
   if (SKIPPED_TYPES.has(m.messageType)) return;
   const executorMessageId = String(m.id);
   const [seen] = await tx
-    .select({ id: taskMessages.id })
+    .select({ id: taskMessages.id, meta: taskMessages.meta })
     .from(taskMessages)
     .where(and(eq(taskMessages.taskId, task.id), eq(taskMessages.executorMessageId, executorMessageId)));
-  if (seen) return;
+  if (seen) {
+    // A cycle is stored when it starts and read again until it ends: only its outcome changes.
+    const meta = (seen.meta ?? {}) as Record<string, unknown>;
+    if (m.messageType === 'cycle' && m.cycleOutcome && meta.cycleOutcome !== m.cycleOutcome) {
+      await tx
+        .update(taskMessages)
+        .set({ meta: { ...meta, cycleOutcome: m.cycleOutcome } })
+        .where(eq(taskMessages.id, seen.id));
+    }
+    return;
+  }
 
   // Our own comment coming back: link it instead of showing it twice.
   if (m.role === 'user' && m.messageType === 'chat') {

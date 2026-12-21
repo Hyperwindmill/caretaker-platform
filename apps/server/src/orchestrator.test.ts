@@ -210,6 +210,28 @@ describe('orchestrator protocol v1', () => {
     await pollWith([{ id: thread2.id, status: 200, body: [messages[2]] }]);
     const tl2 = await web('GET', '/api/tasks/api-1/messages');
     assert.equal(tl2.json.messages.filter((m: any) => m.type === 'cycle').length, 1);
+
+    // A cycle still running holds the cursor before it, and its outcome is taken when read again.
+    const running = { id: 14, taskId: 'acme-7', role: 'assistant', messageType: 'cycle', content: '', cycleRole: 'developer', cycleOutcome: 'running', agentLabel: 'dev · fable', createdAt: '2026-12-20T10:01:00Z' };
+    const note = { id: 15, taskId: 'acme-7', role: 'assistant', messageType: 'chat', content: 'exported', createdAt: '2026-12-20T10:01:30Z' };
+    await expireSync();
+    const p3 = await pollWith();
+    const thread3 = p3.json.messages.find((m: any) => m.path.startsWith('/api/tasks/acme-7/messages'));
+    await pollWith([{ id: thread3.id, status: 200, body: [running, note] }]);
+    await expireSync();
+    const p4 = await pollWith();
+    const thread4 = p4.json.messages.find((m: any) => m.path.startsWith('/api/tasks/acme-7/messages'));
+    assert.equal(thread4.path, '/api/tasks/acme-7/messages?limit=200&after=13');
+    await pollWith([{ id: thread4.id, status: 200, body: [{ ...running, cycleOutcome: 'completed' }, note] }]);
+    const tl3 = await web('GET', '/api/tasks/api-1/messages');
+    const dev = tl3.json.messages.filter((m: any) => m.meta?.cycleRole === 'developer');
+    assert.equal(dev.length, 1);
+    assert.equal(dev[0].meta.cycleOutcome, 'completed');
+    assert.equal(tl3.json.messages.filter((m: any) => m.content === 'exported').length, 1);
+    await expireSync();
+    const p5 = await pollWith();
+    const thread5 = p5.json.messages.find((m: any) => m.path.startsWith('/api/tasks/acme-7/messages'));
+    assert.equal(thread5.path, '/api/tasks/acme-7/messages?limit=200&after=15');
   });
 
   it('forwards comments and edits, and links the comment when it comes back', async () => {
