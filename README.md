@@ -18,7 +18,7 @@ reviewed. The tracker shows who did what, what was checked and where it stands.
 - **Opinionated, not configurable to death.** Caretaker's task states and its
   plan → develop → review cycle, instead of a workflow editor.
 
-> Status: early development. Projects, tasks, the timeline, sign-in, the
+> Status: early development. Projects, tasks, the timeline, the inbox, sign-in, the
 > orchestrator that hands tasks to caretaker and the MCP server work.
 
 ## Run it
@@ -81,6 +81,14 @@ tracker never opens a connection to it.
    come back to the task's timeline. Comments and title or objective edits go
    to caretaker; **Pause** stops it there.
 
+## Inbox
+
+The portal opens on your **Inbox**: the blocked tasks you follow, until someone
+unblocks them, and what is new since you last looked. You follow the tasks
+assigned to you and the ones you created; a mention (`@Name`) or a quote of
+your message reaches you on any task. A task has an **assignee**, the person
+who follows it, and an **agent**, which does the work on the executor.
+
 ## Connect an MCP client
 
 The tracker is an MCP server at `<PUBLIC_URL>/mcp` (Streamable HTTP). Agents,
@@ -99,7 +107,7 @@ changes tasks like the web interface does.
 Tools: `project_list`, `project_get`, `project_create`, `project_update`,
 `project_link_executor`, `task_list`, `task_get`, `task_messages`,
 `task_create`, `task_update`, `task_comment`, `task_activate`, `task_pause`,
-`task_link`, `task_unlink`,
+`task_link`, `task_unlink`, `people_list`, `inbox_list`, `inbox_mark_read`,
 `agent_list`, `agent_create`, `agent_update`, `agent_delete`,
 `executor_list`. Tokens, for executors and for people, are created in the web
 interface only.

@@ -24,6 +24,7 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import {
   TASK_MESSAGE_TYPES,
@@ -41,6 +42,8 @@ export const actorKind = pgEnum('actor_kind', ['user', 'agent', 'executor', 'sys
 export const taskPriority = pgEnum('task_priority', ['none', 'low', 'medium', 'high', 'urgent']);
 export const executorKind = pgEnum('executor_kind', ['caretaker', 'board', 'claude_project', 'other']);
 export const taskLinkType = pgEnum('task_link_type', ['depends_on', 'relates_to']);
+/** Why something is in a person's inbox. */
+export const inboxKind = pgEnum('inbox_kind', ['quote', 'mention', 'assigned', 'comment', 'done', 'problem']);
 export const envelopeState = pgEnum('envelope_state', ['queued', 'offered', 'done']);
 
 // --- Tenancy and people ---------------------------------------------------
@@ -260,7 +263,7 @@ export const tasks = pgTable(
     labels: text('labels').array().notNull().default(sql`'{}'::text[]`),
     archived: boolean('archived').notNull().default(false),
     assigneeAgentId: uuid('assignee_agent_id').references(() => agents.id, { onDelete: 'set null' }),
-    /** Optional human assignee (open question for the MVP: kept nullable). */
+    /** The person who follows the task; the agent above does the work. */
     assigneeUserId: uuid('assignee_user_id').references(() => users.id, { onDelete: 'set null' }),
     reporterUserId: uuid('reporter_user_id').references(() => users.id, { onDelete: 'set null' }),
     checklist: jsonb('checklist').$type<ChecklistItem[]>().notNull().default(sql`'[]'::jsonb`),
@@ -311,11 +314,14 @@ export const taskMessages = pgTable(
     meta: jsonb('meta').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
     /** Id of the message on the executor, when mirrored. Dedupes re-reads. */
     executorMessageId: text('executor_message_id'),
+    /** The message of the same task this comment answers. */
+    quotedMessageId: uuid('quoted_message_id').references((): AnyPgColumn => taskMessages.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
   },
   (t) => [
     uniqueIndex('task_messages_task_n_idx').on(t.taskId, t.n),
     uniqueIndex('task_messages_task_exec_idx').on(t.taskId, t.executorMessageId),
+    index('task_messages_quoted_idx').on(t.quotedMessageId),
   ],
 );
 
@@ -348,6 +354,38 @@ export const taskLinks = pgTable(
     ),
     index('task_links_linked_idx').on(t.linkedTaskId),
     check('task_links_not_self', sql`${t.taskId} <> ${t.linkedTaskId}`),
+  ],
+);
+
+/**
+ * What each person has to read: one row per person and timeline message.
+ * Blocked tasks are not here: they are read live from `tasks`, so they stay
+ * in the inbox until unblocked.
+ */
+export const inboxItems = pgTable(
+  'inbox_items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    messageId: uuid('message_id')
+      .notNull()
+      .references(() => taskMessages.id, { onDelete: 'cascade' }),
+    kind: inboxKind('kind').notNull(),
+    readAt: timestamp('read_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('inbox_items_user_message_idx').on(t.userId, t.messageId),
+    index('inbox_items_user_idx').on(t.workspaceId, t.userId, t.createdAt),
+    index('inbox_items_message_idx').on(t.messageId),
   ],
 );
 

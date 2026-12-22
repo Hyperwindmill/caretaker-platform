@@ -1,6 +1,6 @@
 import type { Db } from '../db/client.js';
 import type { Actor } from './projects.js';
-import { addComment, getTask, updateTask, type TaskMessage, type TaskPatch, type TaskView } from './tasks.js';
+import { addComment, getTask, updateTask, type TaskMessageView, type TaskPatch, type TaskView } from './tasks.js';
 import { forwardToExecutor } from './orchestrator.js';
 
 /**
@@ -17,10 +17,10 @@ export async function editTask(db: Db, actor: Actor, key: string, patch: TaskPat
   return task;
 }
 
-export async function commentOnTask(db: Db, actor: Actor, key: string, content: string): Promise<TaskMessage> {
+export async function commentOnTask(db: Db, actor: Actor, key: string, content: string, quote?: number): Promise<TaskMessageView> {
   const task = await getTask(db, actor.principal.workspaceId, key);
   const forwarded = !!task.executorTaskId;
-  const message = await addComment(db, actor, task.key, content, { forwarded });
-  if (forwarded) await forwardToExecutor(db, task, { comment: content });
+  const { message, outgoing } = await addComment(db, actor, task.key, content, { forwarded, quote });
+  if (forwarded) await forwardToExecutor(db, task, { comment: outgoing });
   return message;
 }

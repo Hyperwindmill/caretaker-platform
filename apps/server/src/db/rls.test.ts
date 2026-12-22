@@ -2,7 +2,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from 'drizzle-orm';
 import { inWorkspace, type Db } from './client.js';
-import { executors, members, projectExecutors, projects, sessions, taskLinks, tasks, users, workspaces } from './schema.js';
+import { executors, inboxItems, members, projectExecutors, projects, sessions, taskMessages, taskLinks, tasks, users, workspaces } from './schema.js';
 import { createTestDb } from '../test/db.js';
 
 /** Drizzle wraps the driver error: match on the Postgres message underneath. */
@@ -98,6 +98,24 @@ describe('row-level security', () => {
       inWorkspace(db, wsA, (tx) =>
         tx.insert(taskLinks).values({ workspaceId: wsB, taskId: one.id, linkedTaskId: three.id, type: 'relates_to' }),
       ),
+      pgError(/row-level security/),
+    );
+  });
+
+  it('keeps inboxes inside their workspace', async () => {
+    const [beta] = await db.select().from(projects).where(sql`slug = 'beta'`);
+    const [bruno] = await db.select().from(users).where(sql`name = 'Bruno'`);
+    const [task] = await db.insert(tasks).values({ workspaceId: wsB, projectId: beta.id, key: 'beta-90', seq: 90, title: 'x' }).returning();
+    const messages = await db
+      .insert(taskMessages)
+      .values([1, 2].map((n) => ({ workspaceId: wsB, taskId: task.id, n, type: 'chat' as const, authorKind: 'user' as const, content: 'x' })))
+      .returning();
+    const item = (messageId: string) => ({ workspaceId: wsB, userId: bruno.id, taskId: task.id, messageId, kind: 'mention' as const });
+    await db.insert(inboxItems).values(item(messages[0].id));
+    assert.equal((await inWorkspace(db, wsA, (tx) => tx.select().from(inboxItems))).length, 0);
+    assert.equal((await inWorkspace(db, wsB, (tx) => tx.select().from(inboxItems))).length, 1);
+    await assert.rejects(
+      inWorkspace(db, wsA, (tx) => tx.insert(inboxItems).values(item(messages[1].id))),
       pgError(/row-level security/),
     );
   });

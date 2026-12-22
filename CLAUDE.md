@@ -83,6 +83,18 @@ pnpm workspace, Node 26, TypeScript, ESM.
   `depends_on` and `relates_to`, at most one link per pair, no dependency
   loops. They are information only: they never gate or trigger an activation
   and are not sent to executors.
+- **The inbox is per person** (`inbox_items`, `services/notify.ts` writes,
+  `services/inbox.ts` reads). Each entry points at a timeline message, one per
+  person and message, with the closest reason (quote, mention, then the rest).
+  Followers are the assignee (a person) and the reporter; the agent is
+  `assigneeAgentId`, shown as "Agent". Nobody is told what they did
+  themselves, except when an agent with their token mentions them. Blocked
+  tasks are not entries: they are read from `tasks`, so they stay until
+  unblocked.
+- **Messages are addressed by number** (`n`, `#m-<n>` on the task page). A
+  comment can quote one (`quotedMessageId`) and mention people as plain text,
+  `@Full Name`; who was found is kept in `meta.mentions`. An executor gets the
+  quote written out as a markdown quote.
 - **Every change leaves a trace.** Task edits write a `system` timeline
   message with before/after. Configuration changes (projects, executors,
   agents, later MCP admin tools) write `audit_log` with the client

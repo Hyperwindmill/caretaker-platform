@@ -1,10 +1,14 @@
 import { and, asc, desc, eq, gt, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import type { Db, Tx } from '../db/client.js';
 import { agents, executors, projects, taskMessages, tasks, users } from '../db/schema.js';
 import { TASK_STATUSES, type TaskMessageType, type TaskStatus } from '../protocol/index.js';
 import type { Actor } from './projects.js';
 import { getProject } from './projects.js';
 import { badRequest, conflict, notFound } from './errors.js';
+import { dropDone, notify, notifyFollowers, type InboxKind } from './notify.js';
+import { findMentions, listPeople } from './people.js';
+import { excerpt } from './text.js';
 
 export type Task = typeof tasks.$inferSelect;
 export type TaskMessage = typeof taskMessages.$inferSelect;
@@ -42,9 +46,12 @@ export interface TaskView extends Task {
   projectName: string;
   assigneeAgentName: string | null;
   assigneeUserName: string | null;
+  reporterName: string | null;
   /** The executor the task was sent to, if any. */
   executorName: string | null;
 }
+
+const reporters = alias(users, 'reporters');
 
 const taskViewColumns = {
   task: tasks,
@@ -52,6 +59,7 @@ const taskViewColumns = {
   projectName: projects.name,
   assigneeAgentName: agents.name,
   assigneeUserName: users.name,
+  reporterName: reporters.name,
   executorName: executors.name,
 };
 
@@ -61,6 +69,7 @@ function toView(row: {
   projectName: string;
   assigneeAgentName: string | null;
   assigneeUserName: string | null;
+  reporterName: string | null;
   executorName: string | null;
 }): TaskView {
   const { task, ...rest } = row;
@@ -109,6 +118,7 @@ export async function listTasks(db: Db, workspaceId: string, filter: TaskFilter 
     .innerJoin(projects, eq(projects.id, tasks.projectId))
     .leftJoin(agents, eq(agents.id, tasks.assigneeAgentId))
     .leftJoin(users, eq(users.id, tasks.assigneeUserId))
+    .leftJoin(reporters, eq(reporters.id, tasks.reporterUserId))
     .leftJoin(executors, eq(executors.id, tasks.executorId))
     .where(and(...conds))
     .orderBy(desc(tasks.updatedAt))
@@ -123,6 +133,7 @@ export async function getTask(db: Db, workspaceId: string, key: string): Promise
     .innerJoin(projects, eq(projects.id, tasks.projectId))
     .leftJoin(agents, eq(agents.id, tasks.assigneeAgentId))
     .leftJoin(users, eq(users.id, tasks.assigneeUserId))
+    .leftJoin(reporters, eq(reporters.id, tasks.reporterUserId))
     .leftJoin(executors, eq(executors.id, tasks.executorId))
     .where(and(eq(tasks.workspaceId, workspaceId), eq(tasks.key, key)));
   if (!row) throw notFound(`Task ${key}`);
@@ -142,6 +153,7 @@ export async function appendMessage(
     content: string;
     meta?: Record<string, unknown>;
     executorMessageId?: string | null;
+    quotedMessageId?: string | null;
   },
 ): Promise<TaskMessage> {
   const [{ n }] = await tx
@@ -162,6 +174,7 @@ export async function appendMessage(
       content: truncate(msg.content),
       meta: msg.meta ?? {},
       executorMessageId: msg.executorMessageId ?? null,
+      quotedMessageId: msg.quotedMessageId ?? null,
     })
     .returning();
   return row;
@@ -203,17 +216,25 @@ export async function createTask(
         reporterUserId: actor.principal.userId,
       })
       .returning();
-    await appendMessage(tx, task, {
+    const created = await appendMessage(tx, task, {
       type: 'system',
       authorKind: 'user',
       authorUserId: actor.principal.userId,
       content: `Task created by ${actor.principal.name}.`,
       meta: { event: 'created', client: actor.client },
     });
+    await notifyAssignee(tx, actor, task, created, task.assigneeUserId);
     return key;
   });
   return getTask(db, workspaceId, key);
 }
+
+async function notifyAssignee(tx: Tx, actor: Actor, task: Task, message: TaskMessage, userId: string | null | undefined) {
+  if (userId && userId !== actor.principal.userId) await notify(tx, task, message.id, new Map([[userId, 'assigned']]));
+}
+
+/** Field names as the timeline says them, where they differ from the API's. */
+const FIELD_WORDS: Record<string, string> = { assigneeAgentId: 'agent', assigneeUserId: 'assignee' };
 
 const PATCHABLE = [
   'title',
@@ -260,13 +281,16 @@ export async function updateTask(db: Db, actor: Actor, key: string, patch: TaskP
       .update(tasks)
       .set({ ...changes, updatedAt: new Date() })
       .where(eq(tasks.id, current.id));
-    await appendMessage(tx, current, {
+    const message = await appendMessage(tx, current, {
       type: 'system',
       authorKind: 'user',
       authorUserId: actor.principal.userId,
-      content: `${actor.principal.name} changed ${Object.keys(changes).join(', ')}.`,
+      content: `${actor.principal.name} changed ${Object.keys(changes)
+        .map((f) => FIELD_WORDS[f] ?? f)
+        .join(', ')}.`,
       meta: { event: 'updated', client: actor.client, before, after: changes },
     });
+    await notifyAssignee(tx, actor, current, message, changes.assigneeUserId as string | null | undefined);
   });
   return getTask(db, workspaceId, key);
 }
@@ -278,7 +302,8 @@ export const STATUS_MERGE_WINDOW_MS = 60_000;
  * Writes a manual status move on the timeline. A quick correction is not
  * news: when the timeline ends with this person's own move, made less than
  * a minute ago, that entry is rewritten to go from where it started to the
- * new status, and removed if the task is back where it started.
+ * new status, and removed if the task is back where it started. A task
+ * finished by someone else goes to its followers' inboxes.
  */
 async function recordStatusMove(tx: Tx, actor: Actor, task: Task, before: TaskStatus, after: TaskStatus) {
   const [last] = await tx
@@ -305,11 +330,16 @@ async function recordStatusMove(tx: Tx, actor: Actor, task: Task, before: TaskSt
     content: `${actor.principal.name} moved the task from ${from} to ${after}.`,
     meta: { event: 'status', client: actor.client, before: from, after },
   };
+  let messageId: string;
   if (merge) {
+    messageId = last.id;
     await tx.update(taskMessages).set({ ...entry, createdAt: new Date() }).where(eq(taskMessages.id, last.id));
+    await dropDone(tx, messageId);
   } else {
-    await appendMessage(tx, task, { type: 'system', authorKind: 'user', authorUserId: actor.principal.userId, ...entry });
+    const message = await appendMessage(tx, task, { type: 'system', authorKind: 'user', authorUserId: actor.principal.userId, ...entry });
+    messageId = message.id;
   }
+  if (after === 'done') await notifyFollowers(tx, task, messageId, 'done', actor.principal.userId);
 }
 
 /**
@@ -338,26 +368,91 @@ export async function setTaskStatus(db: Db, actor: Actor, key: string, status: T
   return getTask(db, workspaceId, key);
 }
 
+/** The message a comment answers, as shown above it. */
+export interface QuoteView {
+  n: number;
+  author: string;
+  excerpt: string;
+}
+
+export type TaskMessageView = Omit<TaskMessage, 'quotedMessageId'> & { quote: QuoteView | null };
+
+/** How much of a quoted message an executor's agents get, as a Markdown quote above the comment. */
+const FORWARDED_QUOTE_CHARS = 2_000;
+
+export function messageAuthor(m: { authorLabel: string | null; authorKind: string }): string {
+  return m.authorLabel ?? m.authorKind;
+}
+
+export function toQuote(m: Pick<TaskMessage, 'n' | 'authorLabel' | 'authorKind' | 'content'>): QuoteView {
+  return { n: m.n, author: messageAuthor(m), excerpt: excerpt(m.content) };
+}
+
+/**
+ * A person's comment. It can quote a message of the same task (by its `n`)
+ * and mention people with @name: the quoted person, those mentioned and the
+ * task's followers find it in their inbox. With `forwarded` the executor
+ * gets the text too, with the quote written out: what to send is `outgoing`.
+ */
 export async function addComment(
   db: Db,
   actor: Actor,
   key: string,
   content: string,
-  opts: { forwarded?: boolean } = {},
-): Promise<TaskMessage> {
+  opts: { forwarded?: boolean; quote?: number } = {},
+): Promise<{ message: TaskMessageView; outgoing: string }> {
   if (!content.trim()) throw badRequest('content is required');
-  const task = await getTask(db, actor.principal.workspaceId, key);
-  return db.transaction((tx) =>
-    appendMessage(tx, task, {
+  const { workspaceId, userId, name } = actor.principal;
+  const task = await getTask(db, workspaceId, key);
+  let quoted: TaskMessage | undefined;
+  if (opts.quote !== undefined) {
+    [quoted] = await db
+      .select()
+      .from(taskMessages)
+      .where(and(eq(taskMessages.taskId, task.id), eq(taskMessages.n, opts.quote)));
+    if (!quoted) throw badRequest(`${key} has no message ${opts.quote}`);
+    if (quoted.type === 'system' || !quoted.content.trim()) throw badRequest('Only comments and agent messages can be quoted');
+  }
+  const mentions = findMentions(content, await listPeople(db, workspaceId));
+  let outgoing = content;
+  if (quoted) {
+    const text = quoted.content.length > FORWARDED_QUOTE_CHARS ? `${quoted.content.slice(0, FORWARDED_QUOTE_CHARS)}…` : quoted.content;
+    const lines = `${messageAuthor(quoted)} wrote:\n\n${text.trim()}`.split('\n');
+    outgoing = `${lines.map((l) => `> ${l}`.trimEnd()).join('\n')}\n\n${content}`;
+  }
+  const recipients = new Map<string, InboxKind>();
+  for (const id of [task.reporterUserId, task.assigneeUserId]) if (id) recipients.set(id, 'comment');
+  for (const m of mentions) recipients.set(m.userId, 'mention');
+  if (quoted?.authorUserId) recipients.set(quoted.authorUserId, 'quote');
+  // One's own comment is not news, unless an agent holding one's token calls them by name.
+  const calledByAgent = actor.client !== 'web' && mentions.some((m) => m.userId === userId);
+  if (calledByAgent) recipients.set(userId, 'mention');
+  else recipients.delete(userId);
+  const message = await db.transaction(async (tx) => {
+    const row = await appendMessage(tx, task, {
       type: 'chat',
       authorKind: 'user',
-      authorUserId: actor.principal.userId,
-      authorLabel: actor.principal.name,
+      authorUserId: userId,
+      authorLabel: name,
       content,
-      // forwarded: also sent to the executor, whose copy is linked when it comes back.
-      meta: { client: actor.client, ...(opts.forwarded ? { forwarded: true } : {}) },
-    }),
-  );
+      quotedMessageId: quoted?.id,
+      meta: {
+        client: actor.client,
+        ...(mentions.length ? { mentions } : {}),
+        // forwarded: also sent to the executor, whose copy is linked when it comes back.
+        ...(opts.forwarded ? { forwarded: true } : {}),
+        ...(opts.forwarded && quoted ? { forwardedAs: outgoing } : {}),
+      },
+    });
+    await notify(tx, task, row.id, recipients);
+    return row;
+  });
+  return { message: toMessageView(message, quoted), outgoing };
+}
+
+function toMessageView(message: TaskMessage, quoted: TaskMessage | null | undefined): TaskMessageView {
+  const { quotedMessageId: _, ...rest } = message;
+  return { ...rest, quote: quoted ? toQuote(quoted) : null };
 }
 
 /** The timeline in pages: messages with `n` greater than `after`, oldest first. */
@@ -366,16 +461,19 @@ export async function listMessages(
   workspaceId: string,
   key: string,
   page: { after?: number; limit?: number } = {},
-): Promise<TaskMessage[]> {
+): Promise<TaskMessageView[]> {
   const task = await getTask(db, workspaceId, key);
   const conds: SQL[] = [eq(taskMessages.taskId, task.id)];
   if (page.after !== undefined) conds.push(gt(taskMessages.n, page.after));
-  return db
-    .select()
+  const quoted = alias(taskMessages, 'quoted');
+  const rows = await db
+    .select({ message: taskMessages, quoted })
     .from(taskMessages)
+    .leftJoin(quoted, eq(quoted.id, taskMessages.quotedMessageId))
     .where(and(...conds))
     .orderBy(asc(taskMessages.n))
     .limit(Math.min(Math.max(page.limit ?? 200, 1), 500));
+  return rows.map((r) => toMessageView(r.message, r.quoted));
 }
 
 export function parseStatuses(value: string | undefined): TaskStatus[] | undefined {

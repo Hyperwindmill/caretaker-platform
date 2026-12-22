@@ -1,18 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { Bot, FolderKanban, KeyRound, ListTodo, LogOut, Plus, Server } from 'lucide-react';
+import { Bot, FolderKanban, Inbox, KeyRound, ListTodo, LogOut, Plus, Server } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { NavLink } from 'react-router';
 import { api, type User } from '../api';
+import { initials } from '../format';
 import { NewProjectDialog } from './NewProjectDialog';
-
-function initials(name: string): string {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((p) => p[0]!.toUpperCase())
-    .join('');
-}
 
 async function signOut() {
   const { logoutUrl } = await api.logout().catch(() => ({ logoutUrl: null as string | null }));
@@ -21,6 +13,7 @@ async function signOut() {
 
 export function Layout({ user, children }: { user: User; children: ReactNode }) {
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
+  const waiting = useQuery({ queryKey: ['inbox', 'count'], queryFn: api.inboxCount, refetchInterval: 30_000 });
   const [creating, setCreating] = useState(false);
 
   return (
@@ -35,6 +28,10 @@ export function Layout({ user, children }: { user: User; children: ReactNode }) 
         </div>
 
         <nav className="sidebar__section">
+          <NavLink to="/inbox" className="nav-link">
+            <Inbox size={16} /> Inbox
+            {!!waiting.data && <span className="nav-link__badge">{waiting.data}</span>}
+          </NavLink>
           <NavLink to="/tasks" end className="nav-link">
             <ListTodo size={16} /> All tasks
           </NavLink>

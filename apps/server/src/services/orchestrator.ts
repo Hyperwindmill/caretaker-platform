@@ -16,7 +16,7 @@
  *
  * Results are untrusted input: every body is checked before use.
  */
-import { and, asc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db, Tx } from '../db/client.js';
 import { inWorkspace } from '../db/client.js';
@@ -33,6 +33,7 @@ import {
 import type { Actor, ProjectView } from './projects.js';
 import { getProject, getProjectView } from './projects.js';
 import { appendMessage, getTask } from './tasks.js';
+import { notifyFollowers } from './notify.js';
 import { badRequest, conflict, notFound, ServiceError } from './errors.js';
 
 export type Executor = typeof executors.$inferSelect;
@@ -286,13 +287,14 @@ async function recordResult(tx: Tx, executor: Executor, result: MessageResult) {
         result.status === 403
           ? 'the executor owner rejected it'
           : `the executor answered ${result.status}${errorText(result.body)}`;
-      await appendMessage(tx, task, {
+      const message = await appendMessage(tx, task, {
         type: 'system',
         authorKind: 'executor',
         authorLabel: executor.name,
         content: `Could not ${describe(env.purpose)}: ${reason}.`,
         meta: { event: 'executor-error', purpose: env.purpose, status: result.status },
       });
+      await notifyFollowers(tx, task, message.id, 'problem');
     }
     return;
   }
@@ -425,13 +427,15 @@ async function applyRemoteTask(
     .set({ ...changes, updatedAt: new Date() })
     .where(eq(tasks.id, task.id));
   if (status !== task.status) {
-    await appendMessage(tx, task, {
+    const message = await appendMessage(tx, task, {
       type: 'system',
       authorKind: 'executor',
       authorLabel: executor.name,
       content: `Status ${task.status} → ${status}.`,
       meta: { event: 'status', before: task.status, after: status },
     });
+    // A blocked task shows in its followers' inbox by itself, until it is unblocked.
+    if (status === 'done') await notifyFollowers(tx, task, message.id, 'done');
   }
 }
 
@@ -469,7 +473,8 @@ async function mirrorMessage(
           eq(taskMessages.taskId, task.id),
           eq(taskMessages.authorKind, 'user'),
           isNull(taskMessages.executorMessageId),
-          eq(taskMessages.content, m.content),
+          // A comment with a quote was sent with the quote written out.
+          or(eq(taskMessages.content, m.content), sql`${taskMessages.meta}->>'forwardedAs' = ${m.content}`),
           sql`${taskMessages.meta}->>'forwarded' = 'true'`,
         ),
       )

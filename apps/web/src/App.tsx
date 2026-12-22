@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { api, ApiError } from './api';
 import { Layout } from './components/Layout';
 import { LoginPage } from './pages/LoginPage';
+import { InboxPage } from './pages/InboxPage';
 import { TasksPage } from './pages/TasksPage';
 import { TaskPage } from './pages/TaskPage';
 import { NewTaskPage } from './pages/NewTaskPage';
@@ -28,7 +29,8 @@ export function App() {
   return (
     <Layout user={me.data.user}>
       <Routes>
-        <Route path="/" element={<Navigate to="/tasks" replace />} />
+        <Route path="/" element={<Navigate to="/inbox" replace />} />
+        <Route path="/inbox" element={<InboxPage />} />
         <Route path="/tasks" element={<TasksPage />} />
         <Route path="/tasks/new" element={<NewTaskPage />} />
         <Route path="/tasks/:key" element={<TaskPage />} />

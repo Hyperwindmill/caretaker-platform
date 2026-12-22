@@ -64,6 +64,20 @@
       "when": 1797899680247,
       "tag": "0008_task_links_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797900082516,
+      "tag": "0009_inbox",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797900083464,
+      "tag": "0010_inbox_rls",
+      "breakpoints": true
     }
   ]
 }

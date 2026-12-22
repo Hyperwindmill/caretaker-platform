@@ -99,10 +99,12 @@ describe('MCP server', () => {
       title: 'Add login',
       objective: 'People sign in.',
       priority: 'high',
-      assignee: 'builder',
+      agent: 'builder',
+      assignee: 'me',
     });
     assert.equal(task.key, 'web-1');
-    assert.equal(task.assignee, 'Builder');
+    assert.equal(task.agent, 'Builder');
+    assert.equal(task.assignee, (await call('people_list'))[0].name);
     assert.equal(task.status, 'draft');
 
     const updated = await call('task_update', { key: 'web-1', title: 'Add sign-in', labels: ['auth'] });
@@ -126,13 +128,26 @@ describe('MCP server', () => {
 
     const gone = await call('agent_delete', { agent: 'Builder' });
     assert.equal(gone.deleted, 'Builder');
-    assert.equal((await call('task_get', { key: 'web-1' })).assignee, null);
+    assert.equal((await call('task_get', { key: 'web-1' })).agent, null);
 
     const audit = await db.select().from(auditLog).where(eq(auditLog.action, 'agent.create'));
     assert.equal(audit[0].client, 'mcp:claude-code');
     // The web sees what MCP did, and the reverse.
     const fromWeb = await web('GET', '/api/tasks/web-1');
     assert.equal(fromWeb.json.task.title, 'Add sign-in');
+  });
+
+  it('reaches the token owner in their inbox when an agent calls them by name', async () => {
+    const [me] = await call('people_list');
+    assert.deepEqual((await call('inbox_list')).items, [], 'what the token does is its owner\'s own doing');
+    const { n } = await call('task_comment', { key: 'web-1', content: `@${me.name} which table?` });
+    await call('task_comment', { key: 'web-1', content: 'The first one', quote: n });
+    const { items } = await call('inbox_list');
+    assert.deepEqual(items.map((i: any) => [i.kind, i.task.key, i.message.n]), [['mention', 'web-1', n]]);
+    const timeline = await call('task_messages', { key: 'web-1' });
+    assert.equal(timeline.at(-1).quote.n, n);
+    await call('inbox_mark_read', { key: 'web-1' });
+    assert.deepEqual((await call('inbox_list')).items, []);
   });
 
   it('links tasks', async () => {
