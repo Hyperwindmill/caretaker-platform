@@ -50,6 +50,20 @@
       "when": 1797810656926,
       "tag": "0006_drop_project_executor",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797899679106,
+      "tag": "0007_task_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797899680247,
+      "tag": "0008_task_links_rls",
+      "breakpoints": true
     }
   ]
 }

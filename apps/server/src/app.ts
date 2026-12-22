@@ -30,6 +30,7 @@ import {
 import { createTask, getTask, listMessages, listTasks, parseStatuses, PRIORITIES, setTaskStatus } from './services/tasks.js';
 import { commentOnTask, editTask } from './services/task_actions.js';
 import { setTaskChecklist } from './services/checklist.js';
+import { linkTasks, listTaskLinks, TASK_RELATIONS, unlinkTasks } from './services/links.js';
 import {
   activateTask,
   executorForToken,
@@ -323,6 +324,16 @@ export function createApp(opts: AppOptions) {
     );
     return c.json({ task: await setTaskChecklist(c.get('db'), actor(c), c.req.param('key'), checklist) });
   });
+  api.get('/tasks/:key/links', async (c) =>
+    c.json({ links: await listTaskLinks(c.get('db'), c.get('principal').workspaceId, c.req.param('key')) }),
+  );
+  api.post('/tasks/:key/links', async (c) => {
+    const link = await body(c, z.object({ relation: z.enum(TASK_RELATIONS), key: z.string() }));
+    return c.json({ links: await linkTasks(c.get('db'), actor(c), c.req.param('key'), link.relation, link.key) }, 201);
+  });
+  api.delete('/tasks/:key/links/:other', async (c) =>
+    c.json({ links: await unlinkTasks(c.get('db'), actor(c), c.req.param('key'), c.req.param('other')) }),
+  );
   api.get('/tasks/:key/messages', async (c) => {
     const messages = await listMessages(c.get('db'), c.get('principal').workspaceId, c.req.param('key'), {
       after: intParam(c.req.query('after'), 'after'),

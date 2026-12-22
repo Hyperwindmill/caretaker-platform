@@ -79,6 +79,10 @@ pnpm workspace, Node 26, TypeScript, ESM.
   API. The one exception: while a task has not been sent to an executor
   (`executorId` null), a person sets its status by hand
   (`setTaskStatus`, `PUT /api/tasks/:key/status`, MCP `task_set_status`) and its checklist (`setTaskChecklist`, `PUT /api/tasks/:key/checklist`, MCP `task_set_checklist`); the checklist goes to the executor in the create request.
+- **Task links are the tracker's own** (`task_links`, `services/links.ts`):
+  `depends_on` and `relates_to`, at most one link per pair, no dependency
+  loops. They are information only: they never gate or trigger an activation
+  and are not sent to executors.
 - **Every change leaves a trace.** Task edits write a `system` timeline
   message with before/after. Configuration changes (projects, executors,
   agents, later MCP admin tools) write `audit_log` with the client

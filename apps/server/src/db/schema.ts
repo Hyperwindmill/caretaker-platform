@@ -13,6 +13,7 @@
 import { sql } from 'drizzle-orm';
 import {
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -39,6 +40,7 @@ export const memberRole = pgEnum('member_role', ['owner', 'member', 'viewer']);
 export const actorKind = pgEnum('actor_kind', ['user', 'agent', 'executor', 'system']);
 export const taskPriority = pgEnum('task_priority', ['none', 'low', 'medium', 'high', 'urgent']);
 export const executorKind = pgEnum('executor_kind', ['caretaker', 'board', 'claude_project', 'other']);
+export const taskLinkType = pgEnum('task_link_type', ['depends_on', 'relates_to']);
 export const envelopeState = pgEnum('envelope_state', ['queued', 'offered', 'done']);
 
 // --- Tenancy and people ---------------------------------------------------
@@ -314,6 +316,38 @@ export const taskMessages = pgTable(
   (t) => [
     uniqueIndex('task_messages_task_n_idx').on(t.taskId, t.n),
     uniqueIndex('task_messages_task_exec_idx').on(t.taskId, t.executorMessageId),
+  ],
+);
+
+/**
+ * Links between tasks of a workspace, across projects too. `depends_on`
+ * reads from `taskId` to `linkedTaskId`; `relates_to` has no direction. Two
+ * tasks have at most one link, whichever side it was added from. Links are
+ * the tracker's own: they start or stop nothing and executors don't see them.
+ */
+export const taskLinks = pgTable(
+  'task_links',
+  {
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    linkedTaskId: uuid('linked_task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    type: taskLinkType('type').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.taskId, t.linkedTaskId] }),
+    uniqueIndex('task_links_pair_idx').on(
+      sql`least(${t.taskId}, ${t.linkedTaskId})`,
+      sql`greatest(${t.taskId}, ${t.linkedTaskId})`,
+    ),
+    index('task_links_linked_idx').on(t.linkedTaskId),
+    check('task_links_not_self', sql`${t.taskId} <> ${t.linkedTaskId}`),
   ],
 );
 

@@ -5,6 +5,7 @@ import { Link, useParams } from 'react-router';
 import { api, type ChecklistItem, type Priority, type Task, type TaskMessage, type TaskStatus } from '../api';
 import { Markdown, StatusBadge } from '../components/bits';
 import { MarkdownEditor } from '../components/MarkdownEditor';
+import { TaskLinks } from '../components/TaskLinks';
 import { TaskTextFields } from '../components/TaskTextFields';
 import { fullTime, PRIORITY_LABELS, PRIORITY_ORDER, relativeTime, STATUS_COLORS, STATUS_ORDER } from '../format';
 
@@ -172,6 +173,10 @@ export function TaskPage() {
             <section className="task-detail__section">
               <span className="section-label">Checklist</span>
               <Checklist taskKey={key} items={t.checklist} editable={manual} />
+            </section>
+            <section className="task-detail__section">
+              <span className="section-label">Linked tasks</span>
+              <TaskLinks key={key} taskKey={key} />
             </section>
             <section className="task-detail__section">
               <div className="section-head">

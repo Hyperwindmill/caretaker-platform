@@ -2,7 +2,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from 'drizzle-orm';
 import { inWorkspace, type Db } from './client.js';
-import { executors, members, projectExecutors, projects, sessions, tasks, users, workspaces } from './schema.js';
+import { executors, members, projectExecutors, projects, sessions, taskLinks, tasks, users, workspaces } from './schema.js';
 import { createTestDb } from '../test/db.js';
 
 /** Drizzle wraps the driver error: match on the Postgres message underneath. */
@@ -80,6 +80,23 @@ describe('row-level security', () => {
     await assert.rejects(
       inWorkspace(db, wsA, (tx) =>
         tx.insert(projectExecutors).values({ workspaceId: wsB, projectId: beta.id, executorId: ex2.id, executorProjectId: 'x' }),
+      ),
+      pgError(/row-level security/),
+    );
+  });
+
+  it('keeps task links inside their workspace', async () => {
+    const [beta] = await db.select().from(projects).where(sql`slug = 'beta'`);
+    const [one, two, three] = await db
+      .insert(tasks)
+      .values([1, 2, 3].map((seq) => ({ workspaceId: wsB, projectId: beta.id, key: `beta-${seq}`, seq, title: 'x' })))
+      .returning();
+    await db.insert(taskLinks).values({ workspaceId: wsB, taskId: one.id, linkedTaskId: two.id, type: 'depends_on' });
+    assert.equal((await inWorkspace(db, wsA, (tx) => tx.select().from(taskLinks))).length, 0);
+    assert.equal((await inWorkspace(db, wsB, (tx) => tx.select().from(taskLinks))).length, 1);
+    await assert.rejects(
+      inWorkspace(db, wsA, (tx) =>
+        tx.insert(taskLinks).values({ workspaceId: wsB, taskId: one.id, linkedTaskId: three.id, type: 'relates_to' }),
       ),
       pgError(/row-level security/),
     );

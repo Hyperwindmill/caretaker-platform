@@ -99,6 +99,7 @@ changes tasks like the web interface does.
 Tools: `project_list`, `project_get`, `project_create`, `project_update`,
 `project_link_executor`, `task_list`, `task_get`, `task_messages`,
 `task_create`, `task_update`, `task_comment`, `task_activate`, `task_pause`,
+`task_link`, `task_unlink`,
 `agent_list`, `agent_create`, `agent_update`, `agent_delete`,
 `executor_list`. Tokens, for executors and for people, are created in the web
 interface only.

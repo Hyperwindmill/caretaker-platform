@@ -68,6 +68,17 @@ export interface Task {
   updatedAt: string;
 }
 
+/** How a task stands to a linked one; `required_by` is `depends_on` seen from the other side. */
+export type TaskRelation = 'depends_on' | 'required_by' | 'relates_to';
+
+export interface TaskLink {
+  relation: TaskRelation;
+  key: string;
+  title: string;
+  status: TaskStatus;
+  archived: boolean;
+}
+
 export interface TaskMessage {
   id: string;
   n: number;
@@ -187,6 +198,11 @@ export const api = {
   /** Only for a task that is not on an executor. Items with an id keep it; the rest are added. */
   setChecklist: (key: string, checklist: { id?: string; text: string; status?: ChecklistItem['status'] }[]) =>
     request<{ task: Task }>('PUT', `/tasks/${key}/checklist`, { checklist }).then((r) => r.task),
+  links: (key: string) => request<{ links: TaskLink[] }>('GET', `/tasks/${key}/links`).then((r) => r.links),
+  linkTask: (key: string, relation: TaskRelation, other: string) =>
+    request<{ links: TaskLink[] }>('POST', `/tasks/${key}/links`, { relation, key: other }).then((r) => r.links),
+  unlinkTask: (key: string, other: string) =>
+    request<{ links: TaskLink[] }>('DELETE', `/tasks/${key}/links/${other}`).then((r) => r.links),
   linkExecutor: (slug: string, executorId: string, executorProjectId: string) =>
     request<{ project: Project }>('PUT', `/projects/${slug}/executors/${executorId}`, { executorProjectId }).then(
       (r) => r.project,
