@@ -127,7 +127,7 @@ export function TasksPage() {
                     <PriorityLabel priority={t.priority} iconOnly />
                   </td>
                   <td className={t.assigneeAgentName || t.assigneeUserName ? undefined : 'faint'}>
-                    {t.assigneeAgentName ?? t.assigneeUserName ?? 'Unassigned'}
+                    {[t.assigneeUserName, t.assigneeAgentName].filter(Boolean).join(' · ') || 'Unassigned'}
                   </td>
                   <td>
                     <Progress items={t.checklist} />

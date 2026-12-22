@@ -1,8 +1,8 @@
-import { ChevronsUp, ChevronUp, Minus, ChevronDown, AlertTriangle } from 'lucide-react';
-import type { Priority, TaskStatus } from '../api';
-import { checklistProgress, PRIORITY_LABELS, STATUS_COLORS } from '../format';
-import { renderMarkdown } from '../markdown';
-import { useMemo } from 'react';
+import { ChevronsUp, ChevronUp, Minus, ChevronDown, AlertTriangle, Quote as QuoteIcon } from 'lucide-react';
+import type { Mention, Priority, Quote, TaskStatus } from '../api';
+import { checklistProgress, initials, PRIORITY_LABELS, STATUS_COLORS } from '../format';
+import { mentionPattern, renderMarkdown } from '../markdown';
+import { useMemo, type ReactNode } from 'react';
 
 export function StatusBadge({ status }: { status: TaskStatus }) {
   return (
@@ -45,7 +45,42 @@ export function Progress({ items }: { items: { status: string }[] }) {
   );
 }
 
-export function Markdown({ source }: { source: string }) {
-  const html = useMemo(() => renderMarkdown(source), [source]);
+export function Avatar({ name }: { name: string }) {
+  let hue = 0;
+  for (const c of name) hue = (hue * 31 + c.codePointAt(0)!) % 360;
+  return (
+    <span className="avatar" aria-hidden="true" style={{ background: `oklch(0.78 0.12 ${hue})` }}>
+      {initials(name)}
+    </span>
+  );
+}
+
+/** The message a comment answers: who wrote it and how it starts. */
+export function QuoteBlock({ quote }: { quote: Quote }) {
+  return (
+    <span className="quote">
+      <span className="quote__author">
+        <QuoteIcon size={12} /> {quote.author}
+      </span>
+      <span className="quote__text">{quote.excerpt}</span>
+    </span>
+  );
+}
+
+/** Plain text with the people it calls highlighted. */
+export function MentionText({ text, mentions }: { text: string; mentions: Mention[] }) {
+  const pattern = mentionPattern(mentions.map((m) => m.text));
+  if (!pattern) return <>{text}</>;
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const m of text.matchAll(pattern)) {
+    parts.push(text.slice(at, m.index), <span key={m.index} className="mention">{m[0]}</span>);
+    at = m.index + m[0].length;
+  }
+  return <>{[...parts, text.slice(at)]}</>;
+}
+
+export function Markdown({ source, mentions }: { source: string; mentions?: Mention[] }) {
+  const html = useMemo(() => renderMarkdown(source, mentions?.map((m) => m.text)), [source, mentions]);
   return <div className="markdown" dangerouslySetInnerHTML={{ __html: html }} />;
 }

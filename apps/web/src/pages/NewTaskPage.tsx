@@ -14,11 +14,13 @@ export function NewTaskPage() {
   const [params] = useSearchParams();
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
+  const people = useQuery({ queryKey: ['people'], queryFn: api.people });
   const [projectSlug, setProjectSlug] = useState(params.get('project') ?? '');
   const [title, setTitle] = useState('');
   const [objective, setObjective] = useState('');
   const [priority, setPriority] = useState<Priority>('none');
   const [agentId, setAgentId] = useState('');
+  const [personId, setPersonId] = useState('');
   const [labels, setLabels] = useState('');
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -34,6 +36,7 @@ export function NewTaskPage() {
         priority,
         labels: labels.split(',').map((s) => s.trim()).filter(Boolean),
         assigneeAgentId: agentId || undefined,
+        assigneeUserId: personId || undefined,
       }),
     onSuccess: (task) => {
       void qc.invalidateQueries({ queryKey: ['tasks'] });
@@ -105,8 +108,30 @@ export function NewTaskPage() {
 
               <span className="props__key">Assignee</span>
               <span className="props__value">
-                <select className="select select--inline" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
+                <select
+                  className="select select--inline"
+                  aria-label="Assignee"
+                  value={personId}
+                  onChange={(e) => setPersonId(e.target.value)}
+                >
                   <option value="">Unassigned</option>
+                  {people.data?.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </span>
+
+              <span className="props__key">Agent</span>
+              <span className="props__value">
+                <select
+                  className="select select--inline"
+                  aria-label="Agent"
+                  value={agentId}
+                  onChange={(e) => setAgentId(e.target.value)}
+                >
+                  <option value="">{project?.defaultAgentId ? "The project's default" : 'No agent'}</option>
                   {agents.data?.map((a) => (
                     <option key={a.id} value={a.id}>
                       {a.name}

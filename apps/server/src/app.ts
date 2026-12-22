@@ -28,6 +28,8 @@ import {
   type Actor,
 } from './services/projects.js';
 import { createTask, getTask, listMessages, listTasks, parseStatuses, PRIORITIES, setTaskStatus } from './services/tasks.js';
+import { countInbox, getInbox, markRead, setItemRead } from './services/inbox.js';
+import { listPeople } from './services/people.js';
 import { commentOnTask, editTask } from './services/task_actions.js';
 import { setTaskChecklist } from './services/checklist.js';
 import { linkTasks, listTaskLinks, TASK_RELATIONS, unlinkTasks } from './services/links.js';
@@ -342,9 +344,30 @@ export function createApp(opts: AppOptions) {
     return c.json({ messages });
   });
   api.post('/tasks/:key/messages', async (c) => {
-    const { content } = await body(c, z.object({ content: z.string() }));
-    return c.json({ message: await commentOnTask(c.get('db'), actor(c), c.req.param('key'), content) }, 201);
+    // quote: the number (n) of the message of this task the comment answers.
+    const { content, quote } = await body(c, z.object({ content: z.string(), quote: z.number().int().positive().optional() }));
+    return c.json({ message: await commentOnTask(c.get('db'), actor(c), c.req.param('key'), content, quote) }, 201);
   });
+  api.post('/tasks/:key/read', async (c) => {
+    await markRead(c.get('db'), c.get('principal'), c.req.param('key'));
+    return c.json({ ok: true });
+  });
+
+  api.get('/inbox', async (c) =>
+    c.json(await getInbox(c.get('db'), c.get('principal'), { includeRead: c.req.query('read') === 'true' })),
+  );
+  api.get('/inbox/count', async (c) => c.json({ count: await countInbox(c.get('db'), c.get('principal')) }));
+  api.post('/inbox/read-all', async (c) => {
+    await markRead(c.get('db'), c.get('principal'));
+    return c.json({ ok: true });
+  });
+  api.put('/inbox/:id', async (c) => {
+    const { read } = await body(c, z.object({ read: z.boolean() }));
+    await setItemRead(c.get('db'), c.get('principal'), uuidParam(c.req.param('id')), read);
+    return c.json({ ok: true });
+  });
+
+  api.get('/people', async (c) => c.json({ people: await listPeople(c.get('db'), c.get('principal').workspaceId) }));
 
   api.get('/agents', async (c) => c.json({ agents: await listAgents(c.get('db'), c.get('principal').workspaceId) }));
 

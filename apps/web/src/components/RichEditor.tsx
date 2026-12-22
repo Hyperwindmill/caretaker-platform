@@ -5,6 +5,8 @@ import { Placeholder } from '@tiptap/extensions';
 import { Markdown } from '@tiptap/markdown';
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react';
 import { StarterKit } from '@tiptap/starter-kit';
+import { Extension } from '@tiptap/core';
+import { Suggestion, type SuggestionProps } from '@tiptap/suggestion';
 import {
   Bold,
   Code,
@@ -22,7 +24,9 @@ import {
   Strikethrough,
   Table,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import type { Person } from '../api';
+import { Avatar } from './bits';
 
 /**
  * A WYSIWYG editor that reads and writes markdown: task text and comments are
@@ -42,12 +46,24 @@ export default function RichEditor(props: {
   compact?: boolean;
   /** Changes when the value is replaced from outside (a sent comment, a reset). */
   resetKey?: unknown;
+  /** Moves the cursor into the editor each time it changes. */
+  focusKey?: unknown;
+  /** Who can be mentioned: typing @ proposes them. */
+  people?: Person[];
 }) {
   const [source, setSource] = useState(false);
   const onChange = useRef(props.onChange);
   const onSubmit = useRef(props.onSubmit);
   onChange.current = props.onChange;
   onSubmit.current = props.onSubmit;
+  const people = useRef<Person[]>([]);
+  people.current = props.people ?? [];
+  const [menu, setMenu] = useState<MentionMenu | null>(null);
+  const menuRef = useRef<MentionMenu | null>(null);
+  const showMenu = (next: MentionMenu | null) => {
+    menuRef.current = next;
+    setMenu(next);
+  };
 
   const editor = useEditor({
     extensions: [
@@ -60,6 +76,7 @@ export default function RichEditor(props: {
       TaskItem.configure({ nested: true }),
       TableKit.configure({ table: { resizable: false } }),
       Image,
+      peopleMentions(people, menuRef, showMenu),
       Placeholder.configure({ placeholder: props.placeholder ?? '' }),
       Markdown.configure({ markedOptions: { gfm: true, breaks: true } }),
     ],
@@ -82,12 +99,17 @@ export default function RichEditor(props: {
 
   // A value replaced from outside: load it into the editor.
   useEffect(() => {
-    if (editor && props.resetKey !== undefined && editor.getMarkdown() !== props.value) {
+    if (editor && !editor.isDestroyed && props.resetKey !== undefined && editor.getMarkdown() !== props.value) {
       editor.commands.setContent(props.value, { contentType: 'markdown', emitUpdate: false });
     }
     // Only on reset: the editor itself is the source of the value otherwise.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, props.resetKey]);
+
+  useEffect(() => {
+    // Destroyed: React showed the page again after loading, and a new editor is on its way.
+    if (editor && !editor.isDestroyed && props.focusKey) editor.commands.focus('end');
+  }, [editor, props.focusKey]);
 
   const toggleSource = () => {
     if (!editor) return;
@@ -125,7 +147,91 @@ export default function RichEditor(props: {
       ) : (
         <EditorContent editor={editor} />
       )}
+      {!source && menu && menu.items.length > 0 && <MentionList menu={menu} />}
     </div>
+  );
+}
+
+interface MentionMenu {
+  items: Person[];
+  active: number;
+  /** Where the @ is, in the window. */
+  rect: DOMRect | null;
+  pick: (p: Person) => void;
+}
+
+const MAX_MENTIONS = 6;
+
+/** Typing @ opens a list of people at the cursor; the one picked is written as plain text, `@Name`. */
+function peopleMentions(
+  people: RefObject<Person[]>,
+  menu: RefObject<MentionMenu | null>,
+  show: (menu: MentionMenu | null) => void,
+) {
+  const open = (p: SuggestionProps<Person, Person>) =>
+    show({ items: p.items, active: 0, rect: p.clientRect?.() ?? null, pick: p.command });
+  return Extension.create({
+    name: 'peopleMentions',
+    // Before the editor's own Enter and arrows.
+    priority: 1000,
+    addProseMirrorPlugins() {
+      return [
+        Suggestion<Person, Person>({
+          editor: this.editor,
+          char: '@',
+          allowSpaces: true,
+          items: ({ query }) => {
+            const q = query.toLowerCase();
+            return people.current
+              .filter((p) => p.name.toLowerCase().startsWith(q) || p.name.toLowerCase().includes(` ${q}`))
+              .slice(0, MAX_MENTIONS);
+          },
+          command: ({ editor, range, props }) =>
+            editor.chain().focus().insertContentAt(range, { type: 'text', text: `@${props.name} ` }).run(),
+          render: () => ({
+            onStart: open,
+            onUpdate: open,
+            onExit: () => show(null),
+            onKeyDown: ({ event }) => {
+              const m = menu.current;
+              if (!m || m.items.length === 0) return false;
+              if (event.key === 'Escape') show(null);
+              else if (event.key === 'ArrowDown') show({ ...m, active: (m.active + 1) % m.items.length });
+              else if (event.key === 'ArrowUp') show({ ...m, active: (m.active + m.items.length - 1) % m.items.length });
+              else if (event.key === 'Enter' || event.key === 'Tab') m.pick(m.items[m.active]);
+              else return false;
+              return true;
+            },
+          }),
+        }),
+      ];
+    },
+  });
+}
+
+function MentionList({ menu }: { menu: MentionMenu }) {
+  if (!menu.rect) return null;
+  // Under the cursor, or above it near the bottom of the window.
+  const height = menu.items.length * 38 + 10;
+  const below = menu.rect.bottom + 6 + height < window.innerHeight;
+  const top = below ? menu.rect.bottom + 6 : menu.rect.top - 6 - height;
+  return (
+    <ul className="mention-list" role="listbox" aria-label="People" style={{ top, left: Math.min(menu.rect.left, window.innerWidth - 280) }}>
+      {menu.items.map((p, i) => (
+        <li
+          key={p.id}
+          role="option"
+          aria-selected={i === menu.active}
+          // Keep the cursor in the editor.
+          onMouseDown={(e) => {
+            e.preventDefault();
+            menu.pick(p);
+          }}
+        >
+          <Avatar name={p.name} /> {p.name}
+        </li>
+      ))}
+    </ul>
   );
 }
 

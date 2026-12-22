@@ -3,6 +3,9 @@ import { Marked } from 'marked';
 const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+/** The texts that call people in the message being rendered; rendering is synchronous. */
+let calls: RegExp | null = null;
+
 const SAFE_URL = /^(https?:|mailto:|\/|#)/i;
 
 /**
@@ -14,6 +17,11 @@ const md = new Marked({
   gfm: true,
   breaks: true,
   renderer: {
+    text(token) {
+      if ('tokens' in token && token.tokens) return this.parser.parseInline(token.tokens);
+      const html = 'escaped' in token && token.escaped ? token.text : escapeHtml(token.text);
+      return calls ? html.replace(calls, '<span class="mention">$&</span>') : html;
+    },
     html({ text }) {
       return escapeHtml(text);
     },
@@ -30,6 +38,19 @@ const md = new Marked({
   },
 });
 
-export function renderMarkdown(source: string): string {
-  return md.parse(source, { async: false }) as string;
+/** `mentions` are the texts that call people ("@Ada"), shown highlighted. */
+export function renderMarkdown(source: string, mentions: string[] = []): string {
+  calls = mentionPattern(mentions.map(escapeHtml));
+  try {
+    return md.parse(source, { async: false }) as string;
+  } finally {
+    calls = null;
+  }
+}
+
+/** Matches any of the texts, the longest first; null when there is none. */
+export function mentionPattern(mentions: string[]): RegExp | null {
+  if (mentions.length === 0) return null;
+  const texts = [...mentions].sort((a, b) => b.length - a.length).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp(`(?:${texts.join('|')})(?![\\p{L}\\p{N}_])`, 'giu');
 }

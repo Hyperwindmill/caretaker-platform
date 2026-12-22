@@ -28,6 +28,8 @@ import { setTaskChecklist } from '../services/checklist.js';
 import { linkTasks, listTaskLinks, TASK_RELATIONS, unlinkTasks } from '../services/links.js';
 import { commentOnTask, editTask } from '../services/task_actions.js';
 import { createTask, getTask, listMessages, listTasks, PRIORITIES, setTaskStatus, type TaskView } from '../services/tasks.js';
+import { getInbox, markRead } from '../services/inbox.js';
+import { getPerson, listPeople } from '../services/people.js';
 import { principalForToken } from '../services/tokens.js';
 
 const VERSION: string = (() => {
@@ -43,6 +45,7 @@ A task is worked on by an executor (a caretaker instance) once its project is li
 from then on its status, checklist and branch come from the executor, and comments and title or objective edits are passed on to it.
 A task that is not on an executor (work done by people) has its status and checklist set by hand with task_set_status and task_set_checklist; a checklist written before activation goes to the executor with the task.
 Tasks can be linked with task_link: depends_on (seen from the other task as required_by) or relates_to. Links are information for people and agents: a dependency does not hold a task back, nor start it when it is done.
+A task has an assignee, the person who follows it, and an agent, which does the work on the executor. Comments call people with @name and can quote a message by its n: they find it in their inbox. inbox_list is the inbox of the person this token belongs to; to reach that person, mention them by name.
 The tracker itself runs nothing. Agents, projects and their executors are configured here.`;
 
 /** What a model needs of a task, without the tracker's bookkeeping. */
@@ -55,7 +58,8 @@ function taskOut(t: TaskView) {
     status: t.status,
     priority: t.priority,
     labels: t.labels,
-    assignee: t.assigneeAgentName ?? t.assigneeUserName ?? null,
+    assignee: t.assigneeUserName,
+    agent: t.assigneeAgentName,
     checklist: t.checklist,
     branch: t.branch,
     pullRequestUrl: t.pullRequestUrl,
@@ -119,6 +123,16 @@ function buildServer(db: Db, actor: Actor): McpServer {
   };
   const agentId = async (ctx: Ctx, ref: string | null | undefined) =>
     ref === undefined ? undefined : ref === null || ref === '' ? null : (await getAgent(ctx.db, ctx.workspaceId, ref)).id;
+
+  /** A person by id or name; "me" is the token's owner. */
+  const personId = async (ctx: Ctx, ref: string | null | undefined) =>
+    ref === undefined
+      ? undefined
+      : ref === null || ref === ''
+        ? null
+        : ref.toLowerCase() === 'me'
+          ? ctx.actor.principal.userId
+          : (await getPerson(ctx.db, ctx.workspaceId, ref)).id;
 
   // --- Projects -------------------------------------------------------------
 
@@ -218,7 +232,8 @@ function buildServer(db: Db, actor: Actor): McpServer {
     {
       project: z.string().optional().describe('Project slug'),
       status: z.array(z.enum(TASK_STATUS_VALUES)).optional(),
-      assignee: z.string().optional().describe('Agent id or name'),
+      assignee: z.string().optional().describe('Person id or name, or "me"'),
+      agent: z.string().optional().describe('Agent id or name'),
       query: z.string().optional().describe('Text in the title, or a task key'),
       include_archived: z.boolean().optional(),
       limit: z.number().int().min(1).max(200).optional(),
@@ -228,7 +243,8 @@ function buildServer(db: Db, actor: Actor): McpServer {
       const tasks = await listTasks(ctx.db, ctx.workspaceId, {
         projectSlug: a.project,
         status: a.status,
-        assigneeAgentId: a.assignee ? (await getAgent(ctx.db, ctx.workspaceId, a.assignee)).id : undefined,
+        assigneeUserId: a.assignee ? ((await personId(ctx, a.assignee)) ?? undefined) : undefined,
+        assigneeAgentId: a.agent ? (await getAgent(ctx.db, ctx.workspaceId, a.agent)).id : undefined,
         q: a.query,
         includeArchived: a.include_archived,
         limit: a.limit ?? 50,
@@ -261,6 +277,7 @@ function buildServer(db: Db, actor: Actor): McpServer {
         n: m.n,
         type: m.type,
         author: m.authorLabel ?? m.authorKind,
+        ...(m.quote ? { quote: m.quote } : {}),
         content: m.content,
         createdAt: m.createdAt,
       }));
@@ -276,7 +293,8 @@ function buildServer(db: Db, actor: Actor): McpServer {
       objective: z.string().optional().describe('What done looks like, in Markdown'),
       priority: z.enum(PRIORITIES).optional(),
       labels: z.array(z.string()).optional(),
-      assignee: z.string().optional().describe('Agent id or name'),
+      assignee: z.string().optional().describe('The person who follows it: id or name, or "me"'),
+      agent: z.string().optional().describe('The agent that does the work: id or name'),
       start: z.boolean().optional(),
       executor: z.string().optional().describe('With start: executor id or name, among those linked to the project'),
     },
@@ -286,7 +304,8 @@ function buildServer(db: Db, actor: Actor): McpServer {
         objective: a.objective,
         priority: a.priority,
         labels: a.labels,
-        assigneeAgentId: await agentId(ctx, a.assignee),
+        assigneeUserId: await personId(ctx, a.assignee),
+        assigneeAgentId: await agentId(ctx, a.agent),
       });
       if (!a.start) return taskOut(task);
       const opts = a.executor ? { executorId: await executorId(ctx, a.executor) } : {};
@@ -295,14 +314,15 @@ function buildServer(db: Db, actor: Actor): McpServer {
   );
   tool(
     'task_update',
-    "Change a task's title, objective, priority, labels, assignee or archived flag. Status, checklist and branch belong to the executor; see task_set_status and task_set_checklist for tasks not on one.",
+    "Change a task's title, objective, priority, labels, assignee, agent or archived flag. Status, checklist and branch belong to the executor; see task_set_status and task_set_checklist for tasks not on one.",
     {
       key: z.string(),
       title: z.string().optional(),
       objective: z.string().optional(),
       priority: z.enum(PRIORITIES).optional(),
       labels: z.array(z.string()).optional(),
-      assignee: z.string().nullable().optional().describe('Agent id or name, or null to unassign'),
+      assignee: z.string().nullable().optional().describe('Person id or name, "me", or null to unassign'),
+      agent: z.string().nullable().optional().describe('Agent id or name, or null for none'),
       archived: z.boolean().optional(),
     },
     async (a, ctx) =>
@@ -312,17 +332,22 @@ function buildServer(db: Db, actor: Actor): McpServer {
           objective: a.objective,
           priority: a.priority,
           labels: a.labels,
-          assigneeAgentId: await agentId(ctx, a.assignee),
+          assigneeUserId: await personId(ctx, a.assignee),
+          assigneeAgentId: await agentId(ctx, a.agent),
           archived: a.archived,
         }),
       ),
   );
   tool(
     'task_comment',
-    "Add a comment to a task. On a task that lives on an executor, the executor's agents read it as the owner's instructions.",
-    { key: z.string(), content: z.string().describe('Markdown') },
+    "Add a comment to a task. On a task that lives on an executor, the executor's agents read it as the owner's instructions. People mentioned with @name, and whoever wrote the quoted message, find it in their inbox.",
+    {
+      key: z.string(),
+      content: z.string().describe('Markdown'),
+      quote: z.number().int().positive().optional().describe('The n of the message it answers (see task_messages)'),
+    },
     async (a, ctx) => {
-      const m = await commentOnTask(ctx.db, ctx.actor, a.key, a.content);
+      const m = await commentOnTask(ctx.db, ctx.actor, a.key, a.content, a.quote);
       return { n: m.n, createdAt: m.createdAt };
     },
   );
@@ -373,6 +398,30 @@ function buildServer(db: Db, actor: Actor): McpServer {
     'Pause a task on its executor.',
     { key: z.string() },
     async (a, ctx) => taskOut(await pauseTask(ctx.db, ctx.actor, a.key)),
+  );
+
+  // --- People and inbox -----------------------------------------------------
+
+  tool('people_list', 'List the people of the workspace: who can be assigned to tasks and mentioned.', {}, async (_a, ctx) => listPeople(ctx.db, ctx.workspaceId), read);
+  tool(
+    'inbox_list',
+    'What waits for you: the blocked tasks you follow (assigned to you or created by you), and unread comments, mentions, quotes, assignments, finished tasks and executor problems.',
+    { include_read: z.boolean().optional() },
+    async (a, ctx) => {
+      const { blocked, items } = await getInbox(ctx.db, ctx.actor.principal, { includeRead: a.include_read });
+      return { blocked, items: items.map(({ id: _id, ...i }) => i) };
+    },
+    read,
+  );
+  tool(
+    'inbox_mark_read',
+    'Mark as read what the inbox has about one task, or everything without a key. Blocked tasks stay until they are unblocked.',
+    { key: z.string().optional().describe('Task key') },
+    async (a, ctx) => {
+      await markRead(ctx.db, ctx.actor.principal, a.key);
+      return { ok: true };
+    },
+    { idempotentHint: true },
   );
 
   // --- Agents and executors -------------------------------------------------

@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, ArchiveRestore, ArrowDownNarrowWide, ArrowUpNarrowWide, Circle, CircleCheck, CircleDot, CircleSlash, Info, Pause, Pencil, Play, X } from 'lucide-react';
-import { useState } from 'react';
-import { Link, useParams } from 'react-router';
-import { api, type ChecklistItem, type Priority, type Task, type TaskMessage, type TaskStatus } from '../api';
-import { Markdown, StatusBadge } from '../components/bits';
-import { MarkdownEditor } from '../components/MarkdownEditor';
+import { Archive, ArchiveRestore, ArrowDownNarrowWide, ArrowUpNarrowWide, Check, Circle, CircleCheck, CircleDot, CircleSlash, Info, Link2, Pause, Pencil, Play, Quote as QuoteIcon, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useParams } from 'react-router';
+import { api, type ChecklistItem, type Priority, type Quote, type Task, type TaskMessage, type TaskStatus } from '../api';
+import { Markdown, QuoteBlock, StatusBadge } from '../components/bits';
+import { Composer } from '../components/Composer';
 import { TaskLinks } from '../components/TaskLinks';
 import { TaskTextFields } from '../components/TaskTextFields';
 import { fullTime, PRIORITY_LABELS, PRIORITY_ORDER, relativeTime, STATUS_COLORS, STATUS_ORDER } from '../format';
@@ -34,7 +34,34 @@ export function TaskPage() {
   const [target, setTarget] = useState('');
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
   const [editing, setEditing] = useState<false | 'title' | 'objective'>(false);
+  const people = useQuery({ queryKey: ['people'], queryFn: api.people });
   const [order, setOrder] = useTimelineOrder();
+  const [quote, setQuote] = useState<Quote | null>(null);
+  // Quoting the same message twice still moves to the composer.
+  const [quoted, setQuoted] = useState(0);
+  const composer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (quoted) composer.current?.scrollIntoView({ block: 'nearest' });
+  }, [quoted]);
+  useEffect(() => setQuote(null), [key]);
+
+  // What the inbox has about this task is read here, also what arrives while the page is open.
+  const newest = messages.data?.at(-1)?.n;
+  useEffect(() => {
+    if (newest === undefined) return;
+    api.readTask(key).then(
+      () => qc.invalidateQueries({ queryKey: ['inbox'] }),
+      () => {}, // Stays unread: nothing to tell.
+    );
+  }, [key, newest, qc]);
+
+  // An address ending in #m-12 is message 12.
+  const location = useLocation();
+  const linked = /^#m-(\d+)$/.exec(location.hash)?.[1];
+  const loaded = newest !== undefined;
+  useEffect(() => {
+    if (linked && loaded) document.getElementById(`m-${linked}`)?.scrollIntoView({ block: 'center' });
+  }, [linked, loaded, location.key]);
 
   const update = useMutation({
     mutationFn: (patch: Parameters<typeof api.updateTask>[1]) => api.updateTask(key, patch),
@@ -64,6 +91,18 @@ export function TaskPage() {
   // A task not created on an executor yet can go to any of its project's executors.
   const choices = !t.executorTaskId && canActivate ? (project.data?.executors ?? []) : [];
   const preselected = t.executorId ?? project.data?.defaultExecutorId ?? '';
+  const comment = (
+    <div ref={composer}>
+      <Composer
+        key={key}
+        taskKey={key}
+        quote={quote}
+        onClearQuote={() => setQuote(null)}
+        focusKey={quoted}
+        onSent={() => setQuote(null)}
+      />
+    </div>
+  );
   const executorName = (id: string) => executors.data?.find((e) => e.id === id)?.name ?? 'Executor';
 
   return (
@@ -192,9 +231,17 @@ export function TaskPage() {
                 </button>
               </div>
               {/* The composer sits at the newest end of the timeline. */}
-              {order === 'desc' && <Composer taskKey={key} />}
-              <Timeline messages={messages.data ?? []} order={order} />
-              {order === 'asc' && <Composer taskKey={key} />}
+              {order === 'desc' && comment}
+              <Timeline
+                messages={messages.data ?? []}
+                order={order}
+                target={linked ? Number(linked) : undefined}
+                onQuote={(m) => {
+                  setQuote({ n: m.n, author: author(m), excerpt: m.content.replace(/\s+/g, ' ').trim().slice(0, 280) });
+                  setQuoted((n) => n + 1);
+                }}
+              />
+              {order === 'asc' && comment}
             </section>
           </div>
 
@@ -226,10 +273,28 @@ export function TaskPage() {
               <span className="props__value">
                 <select
                   className="select select--inline"
+                  aria-label="Assignee"
+                  value={t.assigneeUserId ?? ''}
+                  onChange={(e) => update.mutate({ assigneeUserId: e.target.value || null })}
+                >
+                  <option value="">Unassigned</option>
+                  {people.data?.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </span>
+
+              <span className="props__key">Agent</span>
+              <span className="props__value">
+                <select
+                  className="select select--inline"
+                  aria-label="Agent"
                   value={t.assigneeAgentId ?? ''}
                   onChange={(e) => update.mutate({ assigneeAgentId: e.target.value || null })}
                 >
-                  <option value="">Unassigned</option>
+                  <option value="">No agent</option>
                   {agents.data?.map((a) => (
                     <option key={a.id} value={a.id}>
                       {a.name}
@@ -292,10 +357,22 @@ export function TaskPage() {
                 </>
               )}
 
+              {t.reporterName && (
+                <>
+                  <span className="props__key">Reporter</span>
+                  <span className="props__value">{t.reporterName}</span>
+                </>
+              )}
+
               <span className="props__key">Created</span>
               <span className="props__value muted">{fullTime(t.createdAt)}</span>
             </div>
             <p className="faint" style={{ fontSize: 12, marginTop: 24, display: 'flex', gap: 6 }}>
+              <Info size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+              The assignee follows the task and gets its updates in the inbox, as the reporter does. The agent does the
+              work on the executor.
+            </p>
+            <p className="faint" style={{ fontSize: 12, display: 'flex', gap: 6 }}>
               <Info size={14} style={{ flexShrink: 0, marginTop: 1 }} />
               {manual
                 ? 'Set the status and the checklist by hand while no executor works on the task. Once it is activated, the checklist goes with it, and status, checklist and branch come from the executor.'
@@ -571,7 +648,18 @@ function useTimelineOrder(): [TimelineOrder, (o: TimelineOrder) => void] {
   return [order, set];
 }
 
-function Timeline({ messages, order }: { messages: TaskMessage[]; order: TimelineOrder }) {
+function Timeline({
+  messages,
+  order,
+  target,
+  onQuote,
+}: {
+  messages: TaskMessage[];
+  order: TimelineOrder;
+  /** The message the page's address points at. */
+  target?: number;
+  onQuote: (m: TaskMessage) => void;
+}) {
   if (messages.length === 0) return <div className="faint">No activity yet.</div>;
   // Repeats are collapsed in time order, so the latest of a run stays the one shown.
   const entries = collapseRepeats(messages);
@@ -580,7 +668,7 @@ function Timeline({ messages, order }: { messages: TaskMessage[]; order: Timelin
     <div className="timeline">
       {entries.map(({ m, count }) =>
         m.type === 'system' ? (
-          <div key={m.id} className="timeline__system" title={fullTime(m.createdAt)}>
+          <div key={m.id} id={`m-${m.n}`} className="timeline__system" title={fullTime(m.createdAt)}>
             <Info size={13} className="timeline__system-icon" />
             <span>{m.content}</span>
             {count > 1 && <span className="label-chip">×{count}</span>}
@@ -596,16 +684,29 @@ function Timeline({ messages, order }: { messages: TaskMessage[]; order: Timelin
             <span className="faint">· {relativeTime(m.createdAt)}</span>
           </div>
         ) : (
-          <article key={m.id} className="msg">
+          <article key={m.id} id={`m-${m.n}`} className={m.n === target ? 'msg msg--target' : 'msg'}>
             <div className="msg__head">
               <span className="msg__author">{author(m)}</span>
               {m.type !== 'chat' && <span className={`msg__type msg__type--${m.type}`}>{cycleLabel(m) ?? m.type}</span>}
+              <span className="msg__actions">
+                {m.content.trim() && (
+                  <button type="button" className="btn btn--ghost btn--sm" onClick={() => onQuote(m)}>
+                    <QuoteIcon size={12} /> Quote
+                  </button>
+                )}
+                <MessageLink n={m.n} />
+              </span>
               <span className="msg__time" title={fullTime(m.createdAt)}>
                 {relativeTime(m.createdAt)}
               </span>
             </div>
             <div className="msg__body">
-              <Markdown source={m.content} />
+              {m.quote && (
+                <Link to={`#m-${m.quote.n}`} replace className="quote-link">
+                  <QuoteBlock quote={m.quote} />
+                </Link>
+              )}
+              <Markdown source={m.content} mentions={m.meta.mentions} />
             </div>
           </article>
         ),
@@ -614,46 +715,31 @@ function Timeline({ messages, order }: { messages: TaskMessage[]; order: Timelin
   );
 }
 
-function Composer({ taskKey }: { taskKey: string }) {
-  const qc = useQueryClient();
-  const [text, setText] = useState('');
-  const [sent, setSent] = useState(0);
-  const send = useMutation({
-    mutationFn: () => api.comment(taskKey, text),
-    onSuccess: () => {
-      setText('');
-      setSent((n) => n + 1);
-      void qc.invalidateQueries({ queryKey: ['messages', taskKey] });
-    },
-  });
-  const submit = () => {
-    if (text.trim() && !send.isPending) send.mutate();
+/** The address of a message: following it marks the message, and copies the address where the browser allows. */
+function MessageLink({ n }: { n: number }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const copy = () => {
+    // No clipboard on plain http: the address is then in the address bar.
+    navigator.clipboard?.writeText(`${window.location.origin}${window.location.pathname}#m-${n}`).then(
+      () => setCopied(true),
+      () => {},
+    );
   };
   return (
-    <form
-      className="composer"
-      onSubmit={(e) => {
-        e.preventDefault();
-        submit();
-      }}
+    <Link
+      to={`#m-${n}`}
+      replace
+      className="btn btn--ghost btn--icon"
+      title={copied ? 'Copied' : 'Copy the link to this message'}
+      aria-label="Copy the link to this message"
+      onClick={copy}
     >
-      {send.error && <div className="form-error">{send.error.message}</div>}
-      <MarkdownEditor
-        compact
-        value={text}
-        onChange={setText}
-        onSubmit={submit}
-        resetKey={sent}
-        placeholder="Add a comment. Agents read the owner's comments as instructions."
-      />
-      <div className="composer__actions">
-        <span className="faint" style={{ marginRight: 'auto', fontSize: 11 }}>
-          Ctrl+Enter to send
-        </span>
-        <button type="submit" className="btn btn--primary" disabled={send.isPending || !text.trim()}>
-          Comment
-        </button>
-      </div>
-    </form>
+      {copied ? <Check size={13} /> : <Link2 size={13} />}
+    </Link>
   );
 }

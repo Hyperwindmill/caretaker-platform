@@ -25,6 +25,8 @@ export interface Project {
   executors: { executorId: string; executorProjectId: string }[];
   /** Where a task goes when it is activated without choosing: one of `executors`. */
   defaultExecutorId: string | null;
+  /** The agent a new task gets when none is chosen. */
+  defaultAgentId: string | null;
   nextTaskSeq: number;
   archived: boolean;
   createdAt: string;
@@ -64,6 +66,7 @@ export interface Task {
   projectName: string;
   assigneeAgentName: string | null;
   assigneeUserName: string | null;
+  reporterName: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -87,8 +90,55 @@ export interface TaskMessage {
   authorKind: 'user' | 'agent' | 'executor' | 'system';
   authorLabel: string | null;
   content: string;
-  meta: Record<string, unknown>;
+  /** `mentions`: the people called with @, and how the text calls them. */
+  meta: Record<string, unknown> & { mentions?: Mention[] };
+  /** The message of this task it answers. */
+  quote: Quote | null;
   createdAt: string;
+}
+
+export interface Mention {
+  userId: string;
+  text: string;
+}
+
+export interface Quote {
+  n: number;
+  author: string;
+  excerpt: string;
+}
+
+export interface Person {
+  id: string;
+  name: string;
+}
+
+export interface BlockedTask {
+  key: string;
+  title: string;
+  projectName: string;
+  reason: string | null;
+  agentName: string | null;
+  executorName: string | null;
+  /** Whether it can be resumed: it lives on an executor. */
+  onExecutor: boolean;
+  since: string;
+}
+
+export interface InboxItem {
+  id: string;
+  kind: 'quote' | 'mention' | 'assigned' | 'comment' | 'done' | 'problem';
+  read: boolean;
+  createdAt: string;
+  task: { key: string; title: string; status: TaskStatus };
+  message: { n: number; author: string; excerpt: string; mentions: Mention[]; quote: Quote | null };
+}
+
+export interface Inbox {
+  /** Blocked tasks plus unread items, whatever the filter. */
+  count: number;
+  blocked: BlockedTask[];
+  items: InboxItem[];
 }
 
 export interface Agent {
@@ -184,9 +234,10 @@ export const api = {
       priority?: Priority;
       labels?: string[];
       assigneeAgentId?: string | null;
+      assigneeUserId?: string | null;
     },
   ) => request<{ task: Task }>('POST', `/projects/${project}/tasks`, input).then((r) => r.task),
-  updateTask: (key: string, patch: Partial<Pick<Task, 'title' | 'objective' | 'priority' | 'labels' | 'assigneeAgentId' | 'archived'>>) =>
+  updateTask: (key: string, patch: Partial<Pick<Task, 'title' | 'objective' | 'priority' | 'labels' | 'assigneeAgentId' | 'assigneeUserId' | 'archived'>>) =>
     request<{ task: Task }>('PATCH', `/tasks/${key}`, patch).then((r) => r.task),
   /** Without an executor, a task not sent yet goes to its project's default. */
   activate: (key: string, executorId?: string) =>
@@ -213,8 +264,17 @@ export const api = {
     request<{ project: Project }>('PUT', `/projects/${slug}/default-executor`, { executorId }).then((r) => r.project),
   messages: (key: string) =>
     request<{ messages: TaskMessage[] }>('GET', `/tasks/${key}/messages?limit=500`).then((r) => r.messages),
-  comment: (key: string, content: string) =>
-    request<{ message: TaskMessage }>('POST', `/tasks/${key}/messages`, { content }).then((r) => r.message),
+  /** `quote` is the number of the message of the task it answers. */
+  comment: (key: string, content: string, quote?: number) =>
+    request<{ message: TaskMessage }>('POST', `/tasks/${key}/messages`, { content, quote }).then((r) => r.message),
+  /** What the inbox has about a task was seen on the task's page. */
+  readTask: (key: string) => request<{ ok: true }>('POST', `/tasks/${key}/read`),
+
+  inbox: (includeRead: boolean) => request<Inbox>('GET', `/inbox${includeRead ? '?read=true' : ''}`),
+  inboxCount: () => request<{ count: number }>('GET', '/inbox/count').then((r) => r.count),
+  setInboxRead: (id: string, read: boolean) => request<{ ok: true }>('PUT', `/inbox/${id}`, { read }),
+  readAllInbox: () => request<{ ok: true }>('POST', '/inbox/read-all'),
+  people: () => request<{ people: Person[] }>('GET', '/people').then((r) => r.people),
 
   agents: () => request<{ agents: Agent[] }>('GET', '/agents').then((r) => r.agents),
   executors: () => request<{ executors: Executor[] }>('GET', '/executors').then((r) => r.executors),
