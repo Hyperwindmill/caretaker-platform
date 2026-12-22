@@ -25,6 +25,7 @@ import {
   type Actor,
 } from '../services/projects.js';
 import { setTaskChecklist } from '../services/checklist.js';
+import { linkTasks, listTaskLinks, TASK_RELATIONS, unlinkTasks } from '../services/links.js';
 import { commentOnTask, editTask } from '../services/task_actions.js';
 import { createTask, getTask, listMessages, listTasks, PRIORITIES, setTaskStatus, type TaskView } from '../services/tasks.js';
 import { principalForToken } from '../services/tokens.js';
@@ -41,6 +42,7 @@ const INSTRUCTIONS = `Caretaker Platform is a team tracker. Projects hold tasks 
 A task is worked on by an executor (a caretaker instance) once its project is linked to one and the task is activated. A project can have several executors and a default one; a task goes to the one named at activation, or the default, and stays there:
 from then on its status, checklist and branch come from the executor, and comments and title or objective edits are passed on to it.
 A task that is not on an executor (work done by people) has its status and checklist set by hand with task_set_status and task_set_checklist; a checklist written before activation goes to the executor with the task.
+Tasks can be linked with task_link: depends_on (seen from the other task as required_by) or relates_to. Links are information for people and agents: a dependency does not hold a task back, nor start it when it is done.
 The tracker itself runs nothing. Agents, projects and their executors are configured here.`;
 
 /** What a model needs of a task, without the tracker's bookkeeping. */
@@ -237,9 +239,12 @@ function buildServer(db: Db, actor: Actor): McpServer {
   );
   tool(
     'task_get',
-    'One task by key, with its checklist.',
+    'One task by key, with its checklist and its links to other tasks.',
     { key: z.string() },
-    async (a, ctx) => taskOut(await getTask(ctx.db, ctx.workspaceId, a.key)),
+    async (a, ctx) => ({
+      ...taskOut(await getTask(ctx.db, ctx.workspaceId, a.key)),
+      links: await listTaskLinks(ctx.db, ctx.workspaceId, a.key),
+    }),
     read,
   );
   tool(
@@ -349,6 +354,19 @@ function buildServer(db: Db, actor: Actor): McpServer {
       ),
     },
     async (a, ctx) => taskOut(await setTaskChecklist(ctx.db, ctx.actor, a.key, a.checklist)),
+  );
+  tool(
+    'task_link',
+    'Link a task to another one, in any project: it depends_on the other, is required_by it, or relates_to it. Two tasks have one link at most, and dependencies cannot form a loop. Answers with all the links of the task.',
+    { key: z.string(), relation: z.enum(TASK_RELATIONS), other: z.string().describe('Key of the other task') },
+    async (a, ctx) => linkTasks(ctx.db, ctx.actor, a.key, a.relation, a.other),
+  );
+  tool(
+    'task_unlink',
+    'Remove the link between two tasks, whichever side it was added from. Answers with the links the task still has.',
+    { key: z.string(), other: z.string().describe('Key of the other task') },
+    async (a, ctx) => unlinkTasks(ctx.db, ctx.actor, a.key, a.other),
+    { destructiveHint: true },
   );
   tool(
     'task_pause',

@@ -135,6 +135,18 @@ describe('MCP server', () => {
     assert.equal(fromWeb.json.task.title, 'Add sign-in');
   });
 
+  it('links tasks', async () => {
+    await call('project_create', { slug: 'docs', name: 'Docs' });
+    await call('task_create', { project: 'docs', title: 'Write the guide' });
+    const links = await call('task_link', { key: 'docs-1', relation: 'depends_on', other: 'web-1' });
+    assert.deepEqual(links, [
+      { relation: 'depends_on', key: 'web-1', title: 'Add sign-in', status: 'draft', archived: false },
+    ]);
+    assert.equal((await call('task_get', { key: 'web-1' })).links[0].relation, 'required_by');
+    await assert.rejects(call('task_link', { key: 'web-1', relation: 'depends_on', other: 'docs-1' }), /already linked/);
+    assert.deepEqual(await call('task_unlink', { key: 'web-1', other: 'docs-1' }), []);
+  });
+
   it('answers a refused change as a tool error', async () => {
     await assert.rejects(call('project_create', { slug: 'Bad Slug', name: 'X' }), /slug/);
     await assert.rejects(call('task_get', { key: 'nope-1' }), /not found/);
