@@ -1,4 +1,4 @@
-import type { Priority, TaskStatus, User } from './api';
+import type { Milestone, Priority, TaskStatus, User } from './api';
 
 /** Status colours, the same as caretaker's task views. */
 export const STATUS_COLORS: Record<TaskStatus, string> = {
@@ -53,6 +53,61 @@ export function checklistProgress(items: { status: string }[]): { done: number; 
     done: items.filter((i) => i.status === 'done' || i.status === 'skipped').length,
     total: items.length,
   };
+}
+
+/** Whole days from today, in this browser's time zone, to a day written YYYY-MM-DD; negative when it is past. */
+export function daysUntil(day: string, now: Date = new Date()): number {
+  const [y, m, d] = day.split('-').map(Number);
+  // Compared as UTC days, so a change of the clocks in between does not count.
+  return Math.round((Date.UTC(y!, m! - 1, d) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 86_400_000);
+}
+
+/** "Jan 31", with the year when it is not this one. */
+export function shortDay(day: string, now: Date = new Date()): string {
+  const [y, m, d] = day.split('-').map(Number);
+  const sameYear = y === now.getFullYear();
+  return new Date(y!, m! - 1, d).toLocaleDateString('en', { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) });
+}
+
+/** Share of the tasks done. Rounded down: 100% means all of them. */
+export function milestonePercent(m: Pick<Milestone, 'done' | 'total'>): number {
+  return m.total === 0 ? 0 : Math.floor((m.done / m.total) * 100);
+}
+
+export type MilestoneState = 'closed' | 'complete' | 'overdue' | 'soon' | 'near' | 'ahead';
+
+/** From how many days before the due date a milestone with tasks left turns yellow, then orange. */
+export const MILESTONE_NEAR_DAYS = 14;
+export const MILESTONE_SOON_DAYS = 3;
+
+/** Blue once all is done, as the done status; before that, how close the date is. */
+export const MILESTONE_COLORS: Record<MilestoneState, string> = {
+  closed: '#64748b',
+  complete: '#3b82f6',
+  overdue: '#ef4444',
+  soon: '#f97316',
+  near: '#eab308',
+  ahead: '#22c55e',
+};
+
+export function milestoneState(m: Pick<Milestone, 'done' | 'total' | 'dueDate' | 'closedAt'>, now: Date = new Date()): MilestoneState {
+  if (m.total > 0 && m.done === m.total) return 'complete';
+  if (m.closedAt) return 'closed';
+  const days = daysUntil(m.dueDate, now);
+  if (days < 0) return 'overdue';
+  if (days <= MILESTONE_SOON_DAYS) return 'soon';
+  return days <= MILESTONE_NEAR_DAYS ? 'near' : 'ahead';
+}
+
+/** What the colour means, in words: "12 days left", "3 days late", "Completed". */
+export function milestoneTiming(m: Pick<Milestone, 'done' | 'total' | 'dueDate' | 'closedAt'>, now: Date = new Date()): string {
+  const state = milestoneState(m, now);
+  if (state === 'complete') return 'Completed';
+  if (state === 'closed') return 'Closed';
+  const days = daysUntil(m.dueDate, now);
+  if (days === 0) return 'Due today';
+  if (days === 1) return 'Due tomorrow';
+  return days > 0 ? `${days} days left` : days === -1 ? '1 day late' : `${-days} days late`;
 }
 
 /** Project slug suggestion from a name: "My API v2" → "my-api-v2". */

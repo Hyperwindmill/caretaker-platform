@@ -1,11 +1,12 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Globe, Lock, Pencil, Plus, Search, Server, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { api, type Board, type BoardCards, type BoardColumn, type Task } from '../api';
+import { api, type Board, type BoardCards, type BoardColumn, type Milestone, type Task } from '../api';
 import { moveTo, stuck, type Move } from '../board';
 import { AccessDialog } from '../components/AccessDialog';
 import { Avatar, PriorityLabel, Progress, StatusBadge } from '../components/bits';
+import { MilestoneChip } from '../components/Milestones';
 import { BoardDialog } from '../components/BoardDialog';
 import { STATUS_COLORS } from '../format';
 
@@ -31,6 +32,8 @@ function BoardView({ id }: { id: string }) {
 
   const board = useQuery({ queryKey: ['board', id], queryFn: () => api.board(id) });
   const people = useQuery({ queryKey: ['people'], queryFn: () => api.people() });
+  const milestones = useQuery({ queryKey: ['milestones', null], queryFn: () => api.milestones() });
+  const milestoneOf = useMemo(() => new Map(milestones.data?.map((m) => [m.id, m])), [milestones.data]);
   const cardsKey = ['cards', id, { q, user }];
   const cards = useQuery({
     queryKey: cardsKey,
@@ -59,7 +62,7 @@ function BoardView({ id }: { id: string }) {
       if (ctx?.before) qc.setQueryData(ctx.cardsKey, ctx.before);
     },
     onSettled: (_r, _e, { task }) => {
-      for (const queryKey of [['cards'], ['tasks'], ['task', task.key], ['messages', task.key], ['inbox']]) void qc.invalidateQueries({ queryKey });
+      for (const queryKey of [['cards'], ['tasks'], ['milestones'], ['task', task.key], ['messages', task.key], ['inbox']]) void qc.invalidateQueries({ queryKey });
     },
   });
   const remove = useMutation({
@@ -172,6 +175,7 @@ function BoardView({ id }: { id: string }) {
                     key={t.id}
                     task={t}
                     columns={columns}
+                    milestone={t.milestoneId ? milestoneOf.get(t.milestoneId) : undefined}
                     showStatus={c.statuses.length > 1}
                     asked={asked[t.key]?.status === t.status ? asked[t.key]!.what : undefined}
                     held={dragged?.id === t.id}
@@ -228,6 +232,7 @@ function place(cards: BoardCards, task: Task, column: number): BoardCards {
 function Card(props: {
   task: Task;
   columns: BoardColumn[];
+  milestone?: Milestone;
   showStatus: boolean;
   asked?: string;
   held: boolean;
@@ -288,6 +293,7 @@ function Card(props: {
           ))}
         </div>
       )}
+      {props.milestone && <MilestoneChip milestone={props.milestone} />}
       {(t.checklist.length > 0 || t.executorId || t.assigneeUserName || t.assigneeAgentName) && (
         <div className="task-card__foot">
           {t.checklist.length > 0 && <Progress items={t.checklist} />}

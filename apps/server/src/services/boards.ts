@@ -24,7 +24,7 @@ import { countTasks, listTasks, type TaskFilter, type TaskView } from './tasks.j
  * Kanban boards. A board is a way to look at tasks: its columns group the
  * fixed statuses, and its cards are the tasks the person looking sees, never
  * more. Who sees and changes a board is its own matter, enforced by the
- * database (drizzle/0015) and changed here by its editors and the
+ * database (drizzle/0017) and changed here by its editors and the
  * administrators. Moving a card is changing the task, under the task's rules.
  */
 export type Board = typeof boards.$inferSelect;

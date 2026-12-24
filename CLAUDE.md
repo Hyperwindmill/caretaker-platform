@@ -95,7 +95,7 @@ pnpm workspace, Node 26, TypeScript, ESM.
   (`executorId` null), a person sets its status by hand
   (`setTaskStatus`, `PUT /api/tasks/:key/status`, MCP `task_set_status`) and its checklist (`setTaskChecklist`, `PUT /api/tasks/:key/checklist`, MCP `task_set_checklist`); the checklist goes to the executor in the create request.
 - **A board is a view of tasks, never a way to them** (`boards`,
-  `services/boards.ts`, `drizzle/0015`). Its columns group the fixed
+  `services/boards.ts`, `drizzle/0017`). Its columns group the fixed
   statuses, each in one column at most, and a dropped card takes the column's
   first. It is private to its creator until shared with people, groups
   (`board_access`: `viewer` or `editor`) or the workspace; administrators see
@@ -107,6 +107,12 @@ pnpm workspace, Node 26, TypeScript, ESM.
   `depends_on` and `relates_to`, at most one link per pair, no dependency
   loops. They are information only: they never gate or trigger an activation
   and are not sent to executors.
+- **Milestones belong to a project** (`milestones`, `services/milestones.ts`)
+  and a task to at most one (`tasks.milestoneId`, same project, checked by
+  the service). The due date is a calendar day, not an instant. Progress is
+  counted from the tasks at each read, never stored. The web turns the date into a colour in
+  the reader's time zone (`milestoneState` in `format.ts`). Executors don't
+  see them; whoever sees the project manages them.
 - **The inbox is per person** (`inbox_items`, `services/notify.ts` writes,
   `services/inbox.ts` reads). Each entry points at a timeline message, one per
   person and message, with the closest reason (quote, mention, then the rest).

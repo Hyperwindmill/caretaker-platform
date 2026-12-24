@@ -103,15 +103,29 @@
     {
       "idx": 14,
       "version": "7",
-      "when": 1798077367545,
-      "tag": "0014_boards",
+      "when": 1798077307276,
+      "tag": "0014_milestones",
       "breakpoints": true
     },
     {
       "idx": 15,
       "version": "7",
-      "when": 1798077368139,
-      "tag": "0015_boards_rls",
+      "when": 1798077308118,
+      "tag": "0015_milestones_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798094483180,
+      "tag": "0016_boards",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798094483725,
+      "tag": "0017_boards_rls",
       "breakpoints": true
     }
   ]

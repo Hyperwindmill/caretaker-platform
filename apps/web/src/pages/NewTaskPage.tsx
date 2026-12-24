@@ -3,11 +3,12 @@ import { Info } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, type Priority } from '../api';
+import { MilestoneField } from '../components/Milestones';
 import { TaskTextFields } from '../components/TaskTextFields';
 import { PRIORITY_LABELS, PRIORITY_ORDER } from '../format';
 
 /**
- * /tasks/new (?project=<slug>): a task is written where it will be read, with
+ * /tasks/new (?project=<slug>&milestone=<id>): a task is written where it will be read, with
  * the task page's layout, editor and properties.
  */
 export function NewTaskPage() {
@@ -20,6 +21,7 @@ export function NewTaskPage() {
   const [priority, setPriority] = useState<Priority>('none');
   const [agentId, setAgentId] = useState('');
   const [personId, setPersonId] = useState('');
+  const [milestoneId, setMilestoneId] = useState(params.get('milestone'));
   const [labels, setLabels] = useState('');
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -41,9 +43,11 @@ export function NewTaskPage() {
         labels: labels.split(',').map((s) => s.trim()).filter(Boolean),
         assigneeAgentId: agentId || undefined,
         assigneeUserId: personId || undefined,
+        milestoneId,
       }),
     onSuccess: (task) => {
       void qc.invalidateQueries({ queryKey: ['tasks'] });
+      void qc.invalidateQueries({ queryKey: ['milestones'] });
       navigate(`/tasks/${task.key}`, { replace: true });
     },
   });
@@ -105,6 +109,7 @@ export function NewTaskPage() {
                     setProjectSlug(e.target.value);
                     // Who was chosen may not see the other project.
                     setPersonId('');
+                    setMilestoneId(null);
                   }}>
                   {projects.data?.map((p) => (
                     <option key={p.id} value={p.slug}>
@@ -161,6 +166,11 @@ export function NewTaskPage() {
                     </option>
                   ))}
                 </select>
+              </span>
+
+              <span className="props__key">Milestone</span>
+              <span className="props__value">
+                <MilestoneField projectSlug={slug} value={milestoneId} onChange={setMilestoneId} />
               </span>
 
               <span className="props__key">Labels</span>
