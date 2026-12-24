@@ -20,6 +20,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      # The website, which `pnpm build` leaves out: fails on dead links too.
+      - run: pnpm -F website docs:build
 
   changeset:
     # Every pull request says what it changes for the people running the tracker.
