@@ -113,6 +113,15 @@ pnpm workspace, Node 26, TypeScript, ESM.
   **External text never reaches an executor without a person**: at activation,
   with `sendNewText` (web only) or by quoting it. `task_sources.sent` is what
   the executor has: anything forwarded starts from there.
+- **A board is a view of tasks, never a way to them** (`boards`,
+  `services/boards.ts`, `drizzle/0017`). Its columns group the fixed
+  statuses, each in one column at most, and a dropped card takes the column's
+  first. It is private to its creator until shared with people, groups
+  (`board_access`: `viewer` or `editor`) or the workspace; administrators see
+  them all. Its cards come from `tasks` under the viewer's own visibility, so
+  sharing opens no private project. Moving a card is the task's own change
+  and follows the rule above: `apps/web/src/board.ts` says what a drop does
+  (status by hand, or pause and resume on an executor) or why it cannot.
 - **Task links are the tracker's own** (`task_links`, `services/links.ts`):
   `depends_on` and `relates_to`, at most one link per pair, no dependency
   loops. They are information only: they never gate or trigger an activation

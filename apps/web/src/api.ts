@@ -213,19 +213,65 @@ export interface Group {
 
 export type ProjectRole = 'member' | 'manager';
 
-export interface AccessEntry {
+export interface AccessEntry<R extends string = ProjectRole> {
   kind: 'user' | 'group';
   id: string;
   name: string;
-  role: ProjectRole;
+  role: R;
   active: boolean;
 }
 
-export interface ProjectAccess {
+/** Who sees a project or a board. */
+export interface Access<R extends string> {
   visibility: ProjectVisibility;
   /** Whether the signed-in person may change it. */
   canManage: boolean;
-  entries: AccessEntry[];
+  entries: AccessEntry<R>[];
+}
+
+export type ProjectAccess = Access<ProjectRole>;
+
+export type BoardRole = 'viewer' | 'editor';
+export type BoardAccess = Access<BoardRole>;
+
+/** Statuses shown together; a card dropped in the column takes the first. */
+export interface BoardColumn {
+  name: string;
+  statuses: TaskStatus[];
+}
+
+export interface Board {
+  id: string;
+  name: string;
+  columns: BoardColumn[];
+  allProjects: boolean;
+  /** When not all: those the signed-in person sees. */
+  projects: { slug: string; name: string }[];
+  /** Only tasks with one of these; empty for all. */
+  labels: string[];
+  visibility: ProjectVisibility;
+  createdBy: string | null;
+  /** Whether the signed-in person may change it, its sharing included. */
+  canEdit: boolean;
+  /** False when they see it only as an administrator. */
+  shared: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BoardInput {
+  name: string;
+  columns: BoardColumn[];
+  /** Slugs, or null for every project. */
+  projects: string[] | null;
+  labels: string[];
+}
+
+export interface BoardCards {
+  /** `total` counts the tasks past those sent, too. */
+  columns: (BoardColumn & { total: number; tasks: Task[] })[];
+  /** Matching tasks in statuses that no column shows. */
+  elsewhere: number;
 }
 
 export interface BlockedTask {
@@ -449,6 +495,23 @@ export const api = {
   /** Without a token it uses the saved connector's. */
   previewConnector: (input: Pick<ConnectorInput, 'type' | 'baseUrl' | 'query'> & { token?: string; connectorId?: string }) =>
     request<{ preview: SearchPreview }>('POST', '/connectors/preview', input).then((r) => r.preview),
+
+  boards: () => request<{ boards: Board[] }>('GET', '/boards').then((r) => r.boards),
+  board: (id: string) => request<{ board: Board }>('GET', `/boards/${id}`).then((r) => r.board),
+  createBoard: (input: BoardInput) => request<{ board: Board }>('POST', '/boards', input).then((r) => r.board),
+  updateBoard: (id: string, patch: Partial<BoardInput>) =>
+    request<{ board: Board }>('PATCH', `/boards/${id}`, patch).then((r) => r.board),
+  deleteBoard: (id: string) => request<{ ok: true }>('DELETE', `/boards/${id}`),
+  /** `user` is a person's id, or "me". */
+  boardCards: (id: string, narrow: { q: string; user: string }) =>
+    request<BoardCards>('GET', `/boards/${id}/cards?${new URLSearchParams(narrow)}`),
+  boardAccess: (id: string) => request<{ access: BoardAccess }>('GET', `/boards/${id}/access`).then((r) => r.access),
+  setBoardVisibility: (id: string, visibility: ProjectVisibility) =>
+    request<{ access: BoardAccess }>('PUT', `/boards/${id}/visibility`, { visibility }).then((r) => r.access),
+  shareBoard: (id: string, who: Pick<AccessEntry<BoardRole>, 'kind' | 'id' | 'role'>) =>
+    request<{ access: BoardAccess }>('PUT', `/boards/${id}/access/${who.kind}/${who.id}`, { role: who.role }).then((r) => r.access),
+  unshareBoard: (id: string, who: Pick<AccessEntry<BoardRole>, 'kind' | 'id'>) =>
+    request<{ access: BoardAccess }>('DELETE', `/boards/${id}/access/${who.kind}/${who.id}`).then((r) => r.access),
 
   agents: () => request<{ agents: Agent[] }>('GET', '/agents').then((r) => r.agents),
   executors: () => request<{ executors: Executor[] }>('GET', '/executors').then((r) => r.executors),

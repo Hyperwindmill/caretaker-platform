@@ -222,6 +222,17 @@ describe('connectors', () => {
     assert.equal((await view(id)).tasks, 2);
   });
 
+  it('shows the tasks on a board, found by their code there too', async () => {
+    yt.add('PAY-1', 'Card refused');
+    yt.add('PAY-2', 'Another');
+    await connect();
+    const { board } = (await ada('POST', '/boards', { name: 'Board', projects: [slug] })).json;
+    const cards = (await ada('GET', `/boards/${board.id}/cards?q=pay-1`)).json;
+    const found = cards.columns.flatMap((c: any) => c.tasks);
+    assert.deepEqual(found.map((t: any) => [t.title, t.source.key]), [['Card refused', 'PAY-1']]);
+    assert.equal(cards.columns.reduce((n: number, c: any) => n + c.total, 0), 1);
+  });
+
   it('follows text and comments, and reads whole only what changed', async () => {
     const one = yt.add('PAY-1', 'Card refused', 'Old');
     const said = yt.comment(one, 'First');
