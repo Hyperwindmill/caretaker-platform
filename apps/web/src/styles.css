@@ -1680,3 +1680,92 @@ a.card:hover {
   border-left-width: 3px;
   border-left-style: solid;
 }
+
+/* --- Users, groups and project access -------------------------------------- */
+
+.users__who {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.users__email {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.users__groups {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.users__seen {
+  width: 150px;
+  font-size: 12px;
+}
+
+.users__role {
+  width: 130px;
+}
+
+span.users__role {
+  padding: 0 9px;
+}
+
+.users__toggle {
+  width: 92px;
+  justify-content: center;
+}
+
+.groups__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.groups__members {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 2px;
+  margin-top: 6px;
+}
+
+.groups__member {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.groups__member button {
+  display: flex;
+  padding: 2px;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.groups__member button:hover {
+  color: var(--text);
+}
+
+.groups__add {
+  font-size: 11px;
+  padding: 1px 6px;
+}
+
+.access__row {
+  padding: 8px 12px;
+}
+
+.access__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.access__group {
+  background: var(--surface-3);
+  color: var(--accent-cyan);
+}

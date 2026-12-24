@@ -87,7 +87,7 @@ function truncate(content: string): string {
   return `${content.slice(0, MAX_MESSAGE_CHARS)}\n[truncated: ${omitted} characters omitted]`;
 }
 
-async function checkAssignees(db: Db, workspaceId: string, input: TaskPatch) {
+async function checkAssignees(db: Db, workspaceId: string, projectId: string, input: TaskPatch) {
   if (input.assigneeAgentId) {
     const [a] = await db
       .select({ id: agents.id })
@@ -96,8 +96,8 @@ async function checkAssignees(db: Db, workspaceId: string, input: TaskPatch) {
     if (!a) throw badRequest('Unknown agent');
   }
   if (input.assigneeUserId) {
-    const [u] = await db.select({ id: users.id }).from(users).where(eq(users.id, input.assigneeUserId));
-    if (!u) throw badRequest('Unknown user');
+    const people = await listPeople(db, workspaceId, projectId);
+    if (!people.some((p) => p.id === input.assigneeUserId)) throw badRequest('That person does not see this project');
   }
 }
 
@@ -191,7 +191,7 @@ export async function createTask(
   if (!title) throw badRequest('title is required');
   const project = await getProject(db, workspaceId, projectSlug);
   if (project.archived) throw badRequest(`Project ${projectSlug} is archived`);
-  await checkAssignees(db, workspaceId, input);
+  await checkAssignees(db, workspaceId, project.id, input);
   const key = await db.transaction(async (tx) => {
     // Row lock on the project: two creates never get the same number.
     const [{ seq }] = await tx
@@ -259,7 +259,9 @@ export async function updateTask(db: Db, actor: Actor, key: string, patch: TaskP
   if (patch.priority !== undefined && !PRIORITIES.includes(patch.priority)) {
     throw badRequest('Unknown priority');
   }
-  await checkAssignees(db, workspaceId, patch);
+  // Who is already on the task may have lost the project since: sending them again is no change.
+  const assigned = patch.assigneeUserId === current.assigneeUserId ? { ...patch, assigneeUserId: undefined } : patch;
+  await checkAssignees(db, workspaceId, current.projectId, assigned);
   const next: TaskPatch = {
     ...patch,
     title: patch.title?.trim(),
@@ -413,7 +415,7 @@ export async function addComment(
     if (!quoted) throw badRequest(`${key} has no message ${opts.quote}`);
     if (quoted.type === 'system' || !quoted.content.trim()) throw badRequest('Only comments and agent messages can be quoted');
   }
-  const mentions = findMentions(content, await listPeople(db, workspaceId));
+  const mentions = findMentions(content, await listPeople(db, workspaceId, task.projectId));
   let outgoing = content;
   if (quoted) {
     const text = quoted.content.length > FORWARDED_QUOTE_CHARS ? `${quoted.content.slice(0, FORWARDED_QUOTE_CHARS)}…` : quoted.content;
@@ -473,7 +475,27 @@ export async function listMessages(
     .where(and(...conds))
     .orderBy(asc(taskMessages.n))
     .limit(Math.min(Math.max(page.limit ?? 200, 1), 500));
-  return rows.map((r) => toMessageView(r.message, r.quoted));
+  return hideLinkedTasks(db, workspaceId, rows.map((r) => toMessageView(r.message, r.quoted)));
+}
+
+/** An entry about a link names the other task: not to someone who does not see that task's project. */
+async function hideLinkedTasks(db: Db, workspaceId: string, messages: TaskMessageView[]): Promise<TaskMessageView[]> {
+  const otherKey = (m: TaskMessageView) => {
+    const meta = m.meta as { event?: string; before?: { key: string } | null; after?: { key: string } | null };
+    return meta.event === 'link' ? (meta.after ?? meta.before)?.key : undefined;
+  };
+  const keys = [...new Set(messages.map(otherKey).filter((k): k is string => !!k))];
+  if (keys.length === 0) return messages;
+  const seen = await db
+    .select({ key: tasks.key })
+    .from(tasks)
+    .where(and(eq(tasks.workspaceId, workspaceId), inArray(tasks.key, keys)));
+  const visible = new Set(seen.map((t) => t.key));
+  return messages.map((m) => {
+    const key = otherKey(m);
+    if (!key || visible.has(key)) return m;
+    return { ...m, content: 'A link to a task in a private project changed.', meta: { event: 'link' } };
+  });
 }
 
 export function parseStatuses(value: string | undefined): TaskStatus[] | undefined {

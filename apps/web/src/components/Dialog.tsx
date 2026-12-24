@@ -9,6 +9,8 @@ export function Dialog(props: {
   busy?: boolean;
   error?: string | null;
   children: ReactNode;
+  /** For a dialog whose changes are saved as they are made. */
+  noCancel?: boolean;
 }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose();
@@ -35,9 +37,11 @@ export function Dialog(props: {
           {props.children}
         </div>
         <div className="dialog__foot">
-          <button type="button" className="btn" onClick={props.onClose}>
-            Cancel
-          </button>
+          {!props.noCancel && (
+            <button type="button" className="btn" onClick={props.onClose}>
+              Cancel
+            </button>
+          )}
           <button type="submit" className="btn btn--primary" disabled={props.busy}>
             {props.submitLabel}
           </button>

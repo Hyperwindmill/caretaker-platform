@@ -46,6 +46,7 @@ from then on its status, checklist and branch come from the executor, and commen
 A task that is not on an executor (work done by people) has its status and checklist set by hand with task_set_status and task_set_checklist; a checklist written before activation goes to the executor with the task.
 Tasks can be linked with task_link: depends_on (seen from the other task as required_by) or relates_to. Links are information for people and agents: a dependency does not hold a task back, nor start it when it is done.
 A task has an assignee, the person who follows it, and an agent, which does the work on the executor. Comments call people with @name and can quote a message by its n: they find it in their inbox. inbox_list is the inbox of the person this token belongs to; to reach that person, mention them by name.
+You see what the person this token belongs to sees: a private project exists only for the people and groups given access to it. Who sees a project, people and groups are managed in the web interface only.
 The tracker itself runs nothing. Agents, projects and their executors are configured here.`;
 
 /** What a model needs of a task, without the tracker's bookkeeping. */
@@ -100,7 +101,7 @@ function buildServer(db: Db, actor: Actor): McpServer {
       // The SDK types the callback from the shape; the cast keeps this helper generic.
       (async (args: z.infer<z.ZodObject<S>>) => {
         try {
-          const value = await inWorkspace(db, workspaceId, (tx) =>
+          const value = await inWorkspace(db, actor.principal, (tx) =>
             run(args, { db: tx as unknown as Db, actor, workspaceId }),
           );
           return ok(value);
@@ -152,13 +153,14 @@ function buildServer(db: Db, actor: Actor): McpServer {
   );
   tool(
     'project_create',
-    'Create a project. The slug is permanent and prefixes its task keys.',
+    'Create a project. The slug is permanent and prefixes its task keys. Whoever creates it manages who sees it, in the web interface.',
     {
       slug: z.string().describe('Lowercase letters, digits and dashes, starting with a letter'),
       name: z.string(),
       description: z.string().optional(),
       repository_url: z.string().optional(),
       default_branch: z.string().optional(),
+      private: z.boolean().optional().describe('Only the people and groups given access see it. Default: the whole workspace'),
     },
     async (a, ctx) => {
       const project = await createProject(ctx.db, ctx.actor, {
@@ -167,6 +169,7 @@ function buildServer(db: Db, actor: Actor): McpServer {
         description: a.description,
         repositoryUrl: a.repository_url,
         defaultBranch: a.default_branch,
+        visibility: a.private ? 'private' : 'workspace',
       });
       return (await toProjectViews(ctx.db, [project]))[0];
     },
@@ -402,7 +405,14 @@ function buildServer(db: Db, actor: Actor): McpServer {
 
   // --- People and inbox -----------------------------------------------------
 
-  tool('people_list', 'List the people of the workspace: who can be assigned to tasks and mentioned.', {}, async (_a, ctx) => listPeople(ctx.db, ctx.workspaceId), read);
+  tool(
+    'people_list',
+    'List the people of the workspace. With a project, only those who see it: who can be assigned its tasks and be mentioned there.',
+    { project: z.string().optional().describe('Project slug') },
+    async (a, ctx) =>
+      listPeople(ctx.db, ctx.workspaceId, a.project ? (await getProject(ctx.db, ctx.workspaceId, a.project)).id : undefined),
+    read,
+  );
   tool(
     'inbox_list',
     'What waits for you: the blocked tasks you follow (assigned to you or created by you), and unread comments, mentions, quotes, assignments, finished tasks and executor problems.',

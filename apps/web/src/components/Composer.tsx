@@ -23,7 +23,7 @@ export function Composer(props: {
 }) {
   const { taskKey, quote } = props;
   const qc = useQueryClient();
-  const people = useQuery({ queryKey: ['people'], queryFn: api.people });
+  const people = useQuery({ queryKey: ['people', { task: taskKey }], queryFn: () => api.people({ task: taskKey }) });
   const [text, setText] = useState('');
   const [sent, setSent] = useState(0);
   const send = useMutation({

@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { Bot, FolderKanban, Inbox, KeyRound, ListTodo, LogOut, Plus, Server } from 'lucide-react';
+import { Bot, FolderKanban, Inbox, KeyRound, ListTodo, Lock, LogOut, Plus, Server, User as UserIcon, Users } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { NavLink } from 'react-router';
 import { api, type User } from '../api';
-import { initials } from '../format';
+import { initials, ROLE_LABELS } from '../format';
 import { NewProjectDialog } from './NewProjectDialog';
 
 async function signOut() {
@@ -50,6 +50,7 @@ export function Layout({ user, children }: { user: User; children: ReactNode }) 
           {projects.data?.map((p) => (
             <NavLink key={p.id} to={`/projects/${p.slug}`} className="nav-link">
               <span className="nav-link__dot" /> {p.name}
+              {p.visibility === 'private' && <Lock size={12} className="faint" style={{ marginLeft: 'auto' }} aria-label="Private" />}
             </NavLink>
           ))}
           {projects.data?.length === 0 && <div className="faint" style={{ padding: '4px 10px' }}>No projects yet</div>}
@@ -59,6 +60,12 @@ export function Layout({ user, children }: { user: User; children: ReactNode }) 
           <div className="sidebar__label">
             <span className="section-label">Workspace</span>
           </div>
+          <NavLink to="/users" className="nav-link">
+            <UserIcon size={16} /> Users
+          </NavLink>
+          <NavLink to="/groups" className="nav-link">
+            <Users size={16} /> Groups
+          </NavLink>
           <NavLink to="/executors" className="nav-link">
             <Server size={16} /> Executors
           </NavLink>
@@ -75,7 +82,7 @@ export function Layout({ user, children }: { user: User; children: ReactNode }) 
           <div className="sidebar__user">
             <div className="sidebar__user-name">{user.name}</div>
             <div className="faint" style={{ fontSize: 11 }}>
-              {user.role}
+              {ROLE_LABELS[user.role]}
             </div>
           </div>
           <button className="btn btn--ghost btn--icon" title="Sign out" onClick={signOut}>

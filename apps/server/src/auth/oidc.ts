@@ -40,8 +40,16 @@ export interface OidcSettings {
   scopes: string;
   redirectUri: string;
   postLogoutRedirectUri: string;
+  /** Take an email as verified when the provider does not say (no `email_verified` claim). */
+  trustEmail: boolean;
   /** Allow plain http to the provider: local development only. */
   allowHttp: boolean;
+}
+
+/** Some providers send the claim as a string, some not at all. An explicit "no" always holds. */
+export function isEmailVerified(claim: unknown, trustEmail: boolean): boolean {
+  if (claim === undefined || claim === null) return trustEmail;
+  return claim === true || claim === 'true';
 }
 
 /** OpenID Connect through openid-client: authorization code with PKCE. */
@@ -111,7 +119,7 @@ export function createOidcProvider(settings: OidcSettings): OidcProvider {
           iss: c.iss,
           sub: c.sub,
           email: typeof c.email === 'string' ? c.email : undefined,
-          emailVerified: c.email_verified === true,
+          emailVerified: isEmailVerified(c.email_verified, settings.trustEmail),
           name: typeof c.name === 'string' ? c.name : undefined,
           preferredUsername: typeof c.preferred_username === 'string' ? c.preferred_username : undefined,
         },

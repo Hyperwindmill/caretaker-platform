@@ -1,6 +1,6 @@
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { members, users } from '../db/schema.js';
+import { groupMembers, members, projectAccess, projects, users } from '../db/schema.js';
 import { badRequest, notFound } from './errors.js';
 
 export interface Person {
@@ -8,14 +8,42 @@ export interface Person {
   name: string;
 }
 
-/** The people of a workspace, by name. */
-export async function listPeople(db: Db, workspaceId: string): Promise<Person[]> {
+/**
+ * The people of a workspace, by name, without those deactivated. With a
+ * project, only those who see it: who can be assigned its tasks and be
+ * mentioned there. The conditions are those of the policy on `projects`
+ * (drizzle/0012), which answers for the current person only.
+ */
+export async function listPeople(db: Db, workspaceId: string, projectId?: string): Promise<Person[]> {
+  const sees = projectId
+    ? sql`(
+        ${members.role} = 'admin'
+        or exists (select 1 from ${projects} where ${projects.id} = ${projectId} and ${projects.visibility} = 'workspace')
+        or exists (
+          select 1 from ${projectAccess}
+          where ${projectAccess.projectId} = ${projectId}
+            and (
+              ${projectAccess.userId} = ${members.userId}
+              or ${projectAccess.groupId} in (
+                select ${groupMembers.groupId} from ${groupMembers} where ${groupMembers.userId} = ${members.userId}
+              )
+            )
+        )
+      )`
+    : undefined;
   return db
     .select({ id: users.id, name: users.name })
     .from(members)
     .innerJoin(users, eq(users.id, members.userId))
-    .where(eq(members.workspaceId, workspaceId))
+    .where(and(eq(members.workspaceId, workspaceId), isNull(members.deactivatedAt), sees))
     .orderBy(asc(users.name), asc(users.id));
+}
+
+/** An active person of the workspace, by id. */
+export async function memberOf(db: Db, workspaceId: string, userId: string): Promise<Person> {
+  const found = (await listPeople(db, workspaceId)).find((p) => p.id === userId);
+  if (!found) throw notFound('Person');
+  return found;
 }
 
 /** A person by id or name. */

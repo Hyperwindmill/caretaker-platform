@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { api } from '../api';
+import { api, type ProjectVisibility } from '../api';
 import { slugify } from '../format';
 import { Dialog } from './Dialog';
 
@@ -11,6 +11,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const [slugTouched, setSlugTouched] = useState(false);
   const [description, setDescription] = useState('');
   const [repositoryUrl, setRepositoryUrl] = useState('');
+  const [visibility, setVisibility] = useState<ProjectVisibility>('workspace');
   const qc = useQueryClient();
   const navigate = useNavigate();
   const create = useMutation({
@@ -20,6 +21,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
         slug,
         description: description || undefined,
         repositoryUrl: repositoryUrl || undefined,
+        visibility,
       }),
     onSuccess: (project) => {
       void qc.invalidateQueries({ queryKey: ['projects'] });
@@ -75,6 +77,14 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
           value={repositoryUrl}
           onChange={(e) => setRepositoryUrl(e.target.value)}
         />
+      </label>
+      <label className="field">
+        <span className="field__label">Who sees it</span>
+        <select className="select" value={visibility} onChange={(e) => setVisibility(e.target.value as ProjectVisibility)}>
+          <option value="workspace">Everyone in the workspace</option>
+          <option value="private">Only who is given access</option>
+        </select>
+        <span className="field__hint">You manage the project's access, and can change this later.</span>
       </label>
     </Dialog>
   );

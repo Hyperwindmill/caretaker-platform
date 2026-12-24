@@ -85,7 +85,7 @@ export async function revokePersonalToken(db: Db, actor: Actor, id: string): Pro
  * The person behind a `Bearer ctp_…` header, with the token's name for the
  * audit trail. Runs as the owner role, like the session lookup: the
  * workspace is not known yet. A revoked token, or one whose owner left the
- * workspace, answers null.
+ * workspace or was deactivated, answers null.
  */
 export async function principalForToken(
   db: Db,
@@ -106,7 +106,7 @@ export async function principalForToken(
     .from(apiTokens)
     .innerJoin(users, eq(users.id, apiTokens.userId))
     .innerJoin(members, and(eq(members.userId, apiTokens.userId), eq(members.workspaceId, apiTokens.workspaceId)))
-    .where(and(eq(apiTokens.tokenHash, sha256(secret)), isNull(apiTokens.revokedAt)));
+    .where(and(eq(apiTokens.tokenHash, sha256(secret)), isNull(apiTokens.revokedAt), isNull(members.deactivatedAt)));
   if (!row) return null;
   await db.update(apiTokens).set({ lastUsedAt: new Date() }).where(eq(apiTokens.id, row.tokenId));
   const { tokenId: _id, tokenName, ...principal } = row;

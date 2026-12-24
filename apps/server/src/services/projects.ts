@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { auditLog, projectExecutors, projects } from '../db/schema.js';
+import { auditLog, projectAccess, projectExecutors, projects } from '../db/schema.js';
 import type { Principal } from './auth.js';
 import { badRequest, conflict, notFound } from './errors.js';
 
@@ -39,9 +39,11 @@ export interface ProjectInput {
   description?: string | null;
   repositoryUrl?: string | null;
   defaultBranch?: string | null;
+  /** Private: only the people and groups given access see it, and the administrators. Changed later with `setProjectVisibility`. */
+  visibility?: Project['visibility'];
 }
 
-export type ProjectPatch = Partial<Omit<ProjectInput, 'slug'>> & { archived?: boolean };
+export type ProjectPatch = Partial<Omit<ProjectInput, 'slug' | 'visibility'>> & { archived?: boolean };
 
 /** Who made a change and from where, for the audit log. */
 export interface Actor {
@@ -70,6 +72,7 @@ export async function getProjectView(db: Db, workspaceId: string, slug: string):
   return view;
 }
 
+/** Whoever creates a project manages it. */
 export async function createProject(db: Db, actor: Actor, input: ProjectInput): Promise<Project> {
   if (!SLUG_RE.test(input.slug)) {
     throw badRequest('slug: lowercase letters, digits and dashes, starting with a letter (max 40)');
@@ -77,12 +80,8 @@ export async function createProject(db: Db, actor: Actor, input: ProjectInput): 
   if (!input.name.trim()) throw badRequest('name is required');
   const workspaceId = actor.principal.workspaceId;
   return db.transaction(async (tx) => {
-    const [existing] = await tx
-      .select({ id: projects.id })
-      .from(projects)
-      .where(and(eq(projects.workspaceId, workspaceId), eq(projects.slug, input.slug)));
-    if (existing) throw conflict(`Project ${input.slug} already exists`);
-    const [row] = await tx
+    // The slug may be taken by a private project this person does not see: the index tells, not a read.
+    let [row] = await tx
       .insert(projects)
       .values({
         workspaceId,
@@ -92,7 +91,14 @@ export async function createProject(db: Db, actor: Actor, input: ProjectInput): 
         repositoryUrl: input.repositoryUrl ?? null,
         defaultBranch: input.defaultBranch ?? null,
       })
+      .onConflictDoNothing()
       .returning();
+    if (!row) throw conflict(`Project ${input.slug} already exists`);
+    await tx.insert(projectAccess).values({ workspaceId, projectId: row.id, userId: actor.principal.userId, role: 'manager' });
+    // Made private once its creator has access: a row one cannot see cannot be written.
+    if (input.visibility === 'private') {
+      [row] = await tx.update(projects).set({ visibility: 'private' }).where(eq(projects.id, row.id)).returning();
+    }
     await tx.insert(auditLog).values({
       workspaceId,
       actorKind: 'user',
@@ -101,7 +107,7 @@ export async function createProject(db: Db, actor: Actor, input: ProjectInput): 
       action: 'project.create',
       targetType: 'project',
       targetId: row.slug,
-      after: { slug: row.slug, name: row.name },
+      after: { slug: row.slug, name: row.name, visibility: row.visibility },
     });
     return row;
   });

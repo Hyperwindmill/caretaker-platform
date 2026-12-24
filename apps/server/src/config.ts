@@ -39,6 +39,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       scopes: env.OIDC_SCOPES?.trim() || 'openid profile email',
       redirectUri: `${publicUrl}/api/auth/callback`,
       postLogoutRedirectUri: `${publicUrl}/`,
+      trustEmail: env.OIDC_TRUST_EMAIL === 'true',
       allowHttp: env.OIDC_ALLOW_HTTP === 'true',
     },
     allowedEmails: (env.ALLOWED_EMAILS ?? '')
