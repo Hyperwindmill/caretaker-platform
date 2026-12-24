@@ -106,8 +106,9 @@ pnpm workspace, Node 26, TypeScript, ESM.
   invited: notices start there. The database refuses other writes
   (`can_manage_group`).
 - **Lists of people and groups can be long**: they are searched and paged by the
-  server (`services/paging.ts`), and picked with `components/Picker.tsx`, not a
-  `<select>`. Emails are read and searched by administrators only.
+  server (`services/paging.ts`), and picked with `components/Picker.tsx`
+  (`PersonMenu.tsx` where a menu fits), not a `<select>`. Emails are
+  read and searched by administrators only.
 - **Ownership in protocol v1.** The tracker owns title, objective, priority,
   labels, assignment. The executor owns status, checklist, branch and cycle
   messages; the tracker only mirrors them. Do not make those editable in the

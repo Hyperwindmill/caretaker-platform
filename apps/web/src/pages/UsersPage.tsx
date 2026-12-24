@@ -64,10 +64,10 @@ export function UsersPage({ user }: { user: User }) {
               <thead>
                 <tr>
                   <th>Name</th>
-                  <th style={{ width: '30%' }}>Groups</th>
-                  <th style={{ width: 150 }}>Last sign-in</th>
-                  <th style={{ width: 150 }}>Role</th>
-                  {admin && <th style={{ width: 120 }} aria-label="Actions" />}
+                  <th style={{ width: '26%' }}>Groups</th>
+                  <th className="users__seen">Last sign-in</th>
+                  <th style={{ width: 140 }}>Role</th>
+                  {admin && <th style={{ width: 110 }} aria-label="Actions" />}
                 </tr>
               </thead>
               <tbody>
@@ -98,7 +98,7 @@ export function UsersPage({ user }: { user: User }) {
                           </span>
                         )}
                       </td>
-                      <td className="muted" title={m.lastLoginAt ? fullTime(m.lastLoginAt) : undefined}>
+                      <td className="muted users__seen" title={m.lastLoginAt ? fullTime(m.lastLoginAt) : undefined}>
                         {m.active ? (m.lastLoginAt ? relativeTime(m.lastLoginAt) : 'Never') : 'Deactivated'}
                       </td>
                       <td>

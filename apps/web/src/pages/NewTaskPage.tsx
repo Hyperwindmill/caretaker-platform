@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, type Priority } from '../api';
 import { MilestoneField } from '../components/Milestones';
+import { AssigneeField } from '../components/PersonMenu';
 import { TaskTextFields } from '../components/TaskTextFields';
 import { PRIORITY_LABELS, PRIORITY_ORDER } from '../format';
 
@@ -20,18 +21,13 @@ export function NewTaskPage() {
   const [objective, setObjective] = useState('');
   const [priority, setPriority] = useState<Priority>('none');
   const [agentId, setAgentId] = useState('');
-  const [personId, setPersonId] = useState('');
+  const [person, setPerson] = useState<{ id: string; name: string } | null>(null);
   const [milestoneId, setMilestoneId] = useState(params.get('milestone'));
   const [labels, setLabels] = useState('');
   const qc = useQueryClient();
   const navigate = useNavigate();
   const slug = projectSlug || projects.data?.[0]?.slug || '';
   const project = projects.data?.find((p) => p.slug === slug);
-  const people = useQuery({
-    queryKey: ['people', { project: slug }],
-    queryFn: () => api.people({ project: slug }),
-    enabled: !!slug,
-  });
   const back = params.get('project') ? `/projects/${params.get('project')}` : '/tasks';
 
   const create = useMutation({
@@ -42,7 +38,7 @@ export function NewTaskPage() {
         priority,
         labels: labels.split(',').map((s) => s.trim()).filter(Boolean),
         assigneeAgentId: agentId || undefined,
-        assigneeUserId: personId || undefined,
+        assigneeUserId: person?.id,
         milestoneId,
       }),
     onSuccess: (task) => {
@@ -108,7 +104,7 @@ export function NewTaskPage() {
                 <select className="select select--inline" value={slug} onChange={(e) => {
                     setProjectSlug(e.target.value);
                     // Who was chosen may not see the other project.
-                    setPersonId('');
+                    setPerson(null);
                     setMilestoneId(null);
                   }}>
                   {projects.data?.map((p) => (
@@ -121,19 +117,7 @@ export function NewTaskPage() {
 
               <span className="props__key">Assignee</span>
               <span className="props__value">
-                <select
-                  className="select select--inline"
-                  aria-label="Assignee"
-                  value={personId}
-                  onChange={(e) => setPersonId(e.target.value)}
-                >
-                  <option value="">Unassigned</option>
-                  {people.data?.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                <AssigneeField where={{ project: slug }} value={person} onChange={setPerson} />
               </span>
 
               <span className="props__key">Agent</span>
