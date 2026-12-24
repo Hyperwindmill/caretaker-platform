@@ -96,6 +96,7 @@ function taskOut(t: TaskView) {
     archived: t.archived,
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
+    updatedBy: t.updatedBy,
   };
 }
 

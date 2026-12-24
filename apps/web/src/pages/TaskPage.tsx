@@ -441,6 +441,12 @@ export function TaskPage() {
 
               <span className="props__key">Created</span>
               <span className="props__value muted">{fullTime(t.createdAt)}</span>
+
+              <span className="props__key">Updated</span>
+              <span className="props__value muted">
+                {fullTime(t.updatedAt)}
+                {t.updatedBy && ` by ${t.updatedBy}`}
+              </span>
             </div>
             {t.source && (
               <div className="task-detail__external">

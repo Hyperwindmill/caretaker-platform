@@ -32,6 +32,8 @@ export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 export interface Scope {
   workspaceId: string;
   userId: string | null;
+  /** Without a person, where the changes come from: an executor, another tracker, or (default) the tracker. */
+  origin?: 'executor' | 'external';
 }
 
 /**
@@ -40,13 +42,14 @@ export interface Scope {
  * transaction switches to the caretaker_app role and sets app.workspace_id
  * and app.user_id, so even a query without a filter sees and writes only
  * that workspace, without the private projects the person has no access to.
+ * The same settings sign what it writes (drizzle/0028).
  * Every request made on behalf of a person goes through here.
  */
 export async function inWorkspace<T>(db: Db, scope: Scope, fn: (tx: Tx) => Promise<T>): Promise<T> {
   return db.transaction(async (tx) => {
     await tx.execute(sql`set local role caretaker_app`);
     await tx.execute(
-      sql`select set_config('app.workspace_id', ${scope.workspaceId}, true), set_config('app.user_id', ${scope.userId ?? 'tracker'}, true)`,
+      sql`select set_config('app.workspace_id', ${scope.workspaceId}, true), set_config('app.user_id', ${scope.userId ?? 'tracker'}, true), set_config('app.origin', ${scope.origin ?? ''}, true)`,
     );
     return fn(tx);
   });

@@ -11,7 +11,7 @@
 import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { CONNECTORS } from '../connectors/index.js';
 import { ConnectorError, type ExternalIssue, type ExternalRef } from '../connectors/types.js';
-import { inWorkspace, type Db, type Tx } from '../db/client.js';
+import { inWorkspace, type Db, type Scope, type Tx } from '../db/client.js';
 import { connectors, projects, taskMessages, tasks, taskSources } from '../db/schema.js';
 import { storedToken, type Connector, type ConnectorRuntime } from './connectors.js';
 import { notifyFollowers } from './notify.js';
@@ -90,7 +90,7 @@ async function round(
   all: boolean,
   renew: () => Promise<void>,
 ): Promise<string | null> {
-  const scope = { workspaceId: connector.workspaceId, userId: null };
+  const scope: Scope = { workspaceId: connector.workspaceId, userId: null, origin: 'external' };
   const [project] = await db.select({ archived: projects.archived }).from(projects).where(eq(projects.id, connector.projectId));
   if (!project || project.archived) throw new ConnectorError('The project is archived');
   const client = CONNECTORS[connector.type].connect(rt.http, connector.config, await storedToken(db, rt, connector));

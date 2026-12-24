@@ -87,6 +87,8 @@ export interface TaskView extends Task {
   assigneeAgentName: string | null;
   assigneeUserName: string | null;
   reporterName: string | null;
+  /** Who `updatedAt` is about: a person, an executor or another tracker. Null when unknown. */
+  updatedBy: string | null;
   /** The executor the task was sent to, if any. */
   executorName: string | null;
   /** Whether the person asking manages that executor, and so can resume the task. */
@@ -97,6 +99,7 @@ export interface TaskView extends Task {
 }
 
 const reporters = alias(users, 'reporters');
+const editors = alias(users, 'editors');
 
 const taskViewColumns = {
   task: tasks,
@@ -105,6 +108,7 @@ const taskViewColumns = {
   assigneeAgentName: agents.name,
   assigneeUserName: users.name,
   reporterName: reporters.name,
+  editorName: editors.name,
   executorName: executors.name,
   managesExecutor,
   source: taskSources,
@@ -119,14 +123,27 @@ function toView(row: {
   assigneeAgentName: string | null;
   assigneeUserName: string | null;
   reporterName: string | null;
+  editorName: string | null;
   executorName: string | null;
   managesExecutor: boolean;
   source: typeof taskSources.$inferSelect | null;
   connectorName: string | null;
   milestoneName: string | null;
 }): TaskView {
-  const { task, source, connectorName, ...rest } = row;
-  return { ...task, ...rest, source: source && toSource(task, source, connectorName) };
+  const { task, source, connectorName, editorName, ...rest } = row;
+  const updatedBy = {
+    user: editorName,
+    agent: rest.assigneeAgentName ?? 'An agent',
+    executor: rest.executorName ?? 'An executor',
+    external: connectorName ?? source?.connectorName ?? 'Another tracker',
+    system: 'The tracker',
+  };
+  return {
+    ...task,
+    ...rest,
+    updatedBy: task.updatedByKind && updatedBy[task.updatedByKind],
+    source: source && toSource(task, source, connectorName),
+  };
 }
 
 function toSource(task: Task, s: typeof taskSources.$inferSelect, connectorName: string | null): SourceView {
@@ -243,6 +260,7 @@ export async function listTasks(db: Db, workspaceId: string, filter: TaskFilter 
     .leftJoin(agents, eq(agents.id, tasks.assigneeAgentId))
     .leftJoin(users, eq(users.id, tasks.assigneeUserId))
     .leftJoin(reporters, eq(reporters.id, tasks.reporterUserId))
+    .leftJoin(editors, eq(editors.id, tasks.updatedByUserId))
     .leftJoin(executors, eq(executors.id, tasks.executorId))
     .leftJoin(taskSources, eq(taskSources.taskId, tasks.id))
     .leftJoin(connectors, eq(connectors.id, taskSources.connectorId))
@@ -261,6 +279,7 @@ export async function getTask(db: Db, workspaceId: string, key: string): Promise
     .leftJoin(agents, eq(agents.id, tasks.assigneeAgentId))
     .leftJoin(users, eq(users.id, tasks.assigneeUserId))
     .leftJoin(reporters, eq(reporters.id, tasks.reporterUserId))
+    .leftJoin(editors, eq(editors.id, tasks.updatedByUserId))
     .leftJoin(executors, eq(executors.id, tasks.executorId))
     .leftJoin(taskSources, eq(taskSources.taskId, tasks.id))
     .leftJoin(connectors, eq(connectors.id, taskSources.connectorId))

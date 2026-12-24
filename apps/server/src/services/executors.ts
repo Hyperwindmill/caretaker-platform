@@ -78,7 +78,7 @@ export async function createExecutor(
   const row = await db.transaction(async (tx) => {
     const [row] = await tx
       .insert(executors)
-      .values({ workspaceId, createdByUserId: actor.principal.userId, name: name.trim(), tokenHash: sha256(token), prefix: token.slice(0, 10) })
+      .values({ workspaceId, name: name.trim(), tokenHash: sha256(token), prefix: token.slice(0, 10) })
       .returning();
     await tx.insert(auditLog).values({
       workspaceId,

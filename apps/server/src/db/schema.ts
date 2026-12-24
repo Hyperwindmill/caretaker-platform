@@ -36,7 +36,6 @@ import {
 } from '../protocol/index.js';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
-const updatedAt = () => timestamp('updated_at', { withTimezone: true }).notNull().defaultNow();
 
 export const taskStatus = pgEnum('task_status', TASK_STATUS_VALUES);
 export const taskMessageType = pgEnum('task_message_type', TASK_MESSAGE_TYPES);
@@ -58,13 +57,36 @@ export const boardRole = pgEnum('board_role', ['viewer', 'editor']);
 export const searchSort = pgEnum('search_sort', ['relevance', 'updated']);
 export const envelopeState = pgEnum('envelope_state', ['queued', 'offered', 'done']);
 
+// --- Who and when -----------------------------------------------------------
+
+/**
+ * Who created a row and who changed it last, and when. Triggers write them
+ * (drizzle/0028) from the scope of `inWorkspace`, whatever wrote the row:
+ * services never do. A `null` kind is a row older than these columns whose
+ * author nothing tells. What the tracker keeps for itself (last poll, next
+ * number, …) is not a change: each table's trigger names those columns. Set
+ * `updatedAt` by hand only to mark a change made elsewhere, as in a table
+ * that has no such columns.
+ */
+const updatedStamps = () => ({
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedByKind: actorKind('updated_by_kind'),
+  updatedByUserId: uuid('updated_by_user_id').references((): AnyPgColumn => users.id, { onDelete: 'set null' }),
+});
+const stamps = () => ({
+  createdAt: createdAt(),
+  createdByKind: actorKind('created_by_kind'),
+  createdByUserId: uuid('created_by_user_id').references((): AnyPgColumn => users.id, { onDelete: 'set null' }),
+  ...updatedStamps(),
+});
+
 // --- Tenancy and people ---------------------------------------------------
 
 export const workspaces = pgTable('workspaces', {
   id: uuid('id').primaryKey().defaultRandom(),
   name: text('name').notNull(),
   slug: text('slug').notNull().unique(),
-  createdAt: createdAt(),
+  ...stamps(),
 });
 
 /**
@@ -85,7 +107,7 @@ export const users = pgTable(
     emailVerified: boolean('email_verified').notNull().default(false),
     name: text('name').notNull(),
     lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
-    createdAt: createdAt(),
+    ...stamps(),
   },
   (t) => [
     uniqueIndex('users_oidc_idx').on(t.oidcIssuer, t.oidcSubject),
@@ -105,7 +127,7 @@ export const members = pgTable(
     role: memberRole('role').notNull().default('member'),
     /** Set: the person cannot sign in and their tokens do not work. Their name stays on what they did. */
     deactivatedAt: timestamp('deactivated_at', { withTimezone: true }),
-    createdAt: createdAt(),
+    ...stamps(),
   },
   (t) => [primaryKey({ columns: [t.workspaceId, t.userId] })],
 );
@@ -120,8 +142,7 @@ export const groups = pgTable(
       .references(() => workspaces.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     description: text('description'),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
+    ...stamps(),
   },
   (t) => [uniqueIndex('groups_workspace_name_idx').on(t.workspaceId, sql`lower(${t.name})`)],
 );
@@ -137,7 +158,7 @@ export const groupMembers = pgTable(
     role: projectRole('role').notNull().default('member'),
     /** Who invited them, on `createdAt`. */
     invitedBy: uuid('invited_by').references(() => users.id, { onDelete: 'set null' }),
-    createdAt: createdAt(),
+    ...stamps(),
   },
   (t) => [
     primaryKey({ columns: [t.groupId, t.userId] }),
@@ -181,7 +202,7 @@ export const apiTokens = pgTable('api_tokens', {
   prefix: text('prefix').notNull(),
   lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
-  createdAt: createdAt(),
+  ...stamps(),
 });
 
 // --- Executors and agents -------------------------------------------------
@@ -205,8 +226,6 @@ export const executors = pgTable(
       .references(() => workspaces.id, { onDelete: 'cascade' }),
     /** Label set by the person who created the token. */
     name: text('name').notNull(),
-    /** Who connected it: they and the administrators manage it. Null: only the administrators. */
-    createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
     tokenHash: text('token_hash').notNull().unique(),
     prefix: text('prefix').notNull(),
     kind: executorKind('kind').notNull().default('caretaker'),
@@ -221,7 +240,8 @@ export const executors = pgTable(
     syncedAt: timestamp('synced_at', { withTimezone: true }),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
-    createdAt: createdAt(),
+    /** `createdByUserId` is who connected it: they and the administrators manage it. Null: only the administrators. */
+    ...stamps(),
   },
   (t) => [index('executors_workspace_idx').on(t.workspaceId)],
 );
@@ -243,8 +263,7 @@ export const agents = pgTable(
     instructions: text('instructions'),
     defaultRole: text('default_role'),
     executorAgent: text('executor_agent'),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
+    ...stamps(),
   },
   (t) => [uniqueIndex('agents_workspace_name_idx').on(t.workspaceId, t.name)],
 );
@@ -278,8 +297,7 @@ export const projects = pgTable(
     archived: boolean('archived').notNull().default(false),
     /** Enforced by the row-level security policies, on the project and all it holds. */
     visibility: projectVisibility('visibility').notNull().default('workspace'),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
+    ...stamps(),
   },
   (t) => [uniqueIndex('projects_workspace_slug_idx').on(t.workspaceId, t.slug)],
 );
@@ -299,7 +317,7 @@ export const projectAccess = pgTable(
     userId: uuid('user_id'),
     groupId: uuid('group_id').references(() => groups.id, { onDelete: 'cascade' }),
     role: projectRole('role').notNull().default('member'),
-    createdAt: createdAt(),
+    ...stamps(),
   },
   (t) => [
     uniqueIndex('project_access_user_idx').on(t.projectId, t.userId),
@@ -337,7 +355,7 @@ export const projectExecutors = pgTable(
       .notNull()
       .references(() => executors.id, { onDelete: 'cascade' }),
     executorProjectId: text('executor_project_id').notNull(),
-    createdAt: createdAt(),
+    ...stamps(),
   },
   (t) => [primaryKey({ columns: [t.projectId, t.executorId] })],
 );
@@ -362,8 +380,7 @@ export const milestones = pgTable(
     dueDate: date('due_date', { mode: 'string' }).notNull(),
     /** Set: it is over, reached or given up. It takes no more tasks. */
     closedAt: timestamp('closed_at', { withTimezone: true }),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
+    ...stamps(),
   },
   (t) => [uniqueIndex('milestones_project_name_idx').on(t.projectId, sql`lower(${t.name})`)],
 );
@@ -407,8 +424,7 @@ export const tasks = pgTable(
     executorCursor: text('executor_cursor'),
     /** Next message number in this task's timeline. */
     nextMessageN: integer('next_message_n').notNull().default(1),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
+    ...stamps(),
   },
   (t) => [
     uniqueIndex('tasks_workspace_key_idx').on(t.workspaceId, t.key),
@@ -450,6 +466,7 @@ export const taskMessages = pgTable(
     /** The message of the same task this comment answers. */
     quotedMessageId: uuid('quoted_message_id').references((): AnyPgColumn => taskMessages.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
+    ...updatedStamps(),
   },
   (t) => [
     uniqueIndex('task_messages_task_n_idx').on(t.taskId, t.n),
@@ -478,7 +495,7 @@ export const taskLinks = pgTable(
       .notNull()
       .references(() => tasks.id, { onDelete: 'cascade' }),
     type: taskLinkType('type').notNull(),
-    createdAt: createdAt(),
+    ...stamps(),
   },
   (t) => [
     primaryKey({ columns: [t.taskId, t.linkedTaskId] }),
@@ -553,9 +570,7 @@ export const boards = pgTable(
     backlogSearchId: uuid('backlog_search_id').references((): AnyPgColumn => savedSearches.id, { onDelete: 'set null' }),
     /** Private: only the people and groups in `board_access`, and the administrators. */
     visibility: projectVisibility('visibility').notNull().default('private'),
-    createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
+    ...stamps(),
   },
   (t) => [index('boards_workspace_idx').on(t.workspaceId)],
 );
@@ -590,7 +605,7 @@ export const boardAccess = pgTable(
     userId: uuid('user_id'),
     groupId: uuid('group_id').references(() => groups.id, { onDelete: 'cascade' }),
     role: boardRole('role').notNull().default('viewer'),
-    createdAt: createdAt(),
+    ...stamps(),
   },
   (t) => [
     uniqueIndex('board_access_user_idx').on(t.boardId, t.userId),
@@ -620,9 +635,7 @@ export const savedSearches = pgTable(
     includeArchived: boolean('include_archived').notNull().default(false),
     /** Private: only the people and groups in `saved_search_access`, and the administrators. */
     visibility: projectVisibility('visibility').notNull().default('private'),
-    createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
+    ...stamps(),
   },
   (t) => [index('saved_searches_workspace_idx').on(t.workspaceId)],
 );
@@ -640,7 +653,7 @@ export const savedSearchAccess = pgTable(
     userId: uuid('user_id'),
     groupId: uuid('group_id').references(() => groups.id, { onDelete: 'cascade' }),
     role: boardRole('role').notNull().default('viewer'),
-    createdAt: createdAt(),
+    ...stamps(),
   },
   (t) => [
     uniqueIndex('saved_search_access_user_idx').on(t.searchId, t.userId),
@@ -690,8 +703,7 @@ export const connectors = pgTable(
     leasedUntil: timestamp('leased_until', { withTimezone: true }),
     failures: integer('failures').notNull().default(0),
     lastError: text('last_error'),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
+    ...stamps(),
   },
   (t) => [index('connectors_workspace_idx').on(t.workspaceId), index('connectors_next_sync_idx').on(t.nextSyncAt)],
 );
@@ -792,8 +804,7 @@ export const customFields = pgTable(
     required: boolean('required').notNull().default(false),
     position: integer('position').notNull().default(0),
     archived: boolean('archived').notNull().default(false),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
+    ...stamps(),
   },
   (t) => [
     uniqueIndex('custom_fields_scope_key_idx')
@@ -823,7 +834,7 @@ export const taskCustomValues = pgTable(
       .notNull()
       .references(() => customFields.id, { onDelete: 'cascade' }),
     value: jsonb('value').notNull(),
-    updatedAt: updatedAt(),
+    ...stamps(),
   },
   (t) => [
     primaryKey({ columns: [t.taskId, t.fieldId] }),

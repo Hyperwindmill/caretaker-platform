@@ -202,7 +202,7 @@ export async function createBoard(db: Db, actor: Actor, input: BoardInput): Prom
     // Made private once its creator has access: a row one cannot see cannot be written.
     const [row] = await tx
       .insert(boards)
-      .values({ workspaceId, name, columns, labels, allProjects: !input.projects, backlogSearchId, visibility: 'workspace', createdByUserId: userId })
+      .values({ workspaceId, name, columns, labels, allProjects: !input.projects, backlogSearchId, visibility: 'workspace' })
       .returning({ id: boards.id });
     await tx.insert(boardAccess).values({ workspaceId, boardId: row.id, userId, role: 'editor' });
     if (visibility === 'private') await tx.update(boards).set({ visibility }).where(eq(boards.id, row.id));

@@ -83,7 +83,7 @@ export async function register(db: Db, executor: Executor, raw: unknown) {
   const body = registerBody.safeParse(raw);
   if (!body.success) throw badRequest(`Invalid register request: ${z.prettifyError(body.error)}`);
   const now = new Date();
-  await inWorkspace(db, { workspaceId: executor.workspaceId, userId: null }, async (tx) => {
+  await inWorkspace(db, { workspaceId: executor.workspaceId, userId: null, origin: 'executor' }, async (tx) => {
     await tx
       .update(executors)
       .set({
@@ -122,7 +122,7 @@ export async function poll(db: Db, executor: Executor, raw: unknown): Promise<{ 
     // 409 makes caretaker register again.
     throw new ServiceError(409, 'Unknown instance: register first');
   }
-  return inWorkspace(db, { workspaceId: executor.workspaceId, userId: null }, async (tx) => {
+  return inWorkspace(db, { workspaceId: executor.workspaceId, userId: null, origin: 'executor' }, async (tx) => {
     // One poll at a time per executor.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${executor.id}))`);
     const now = new Date();
