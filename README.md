@@ -9,6 +9,8 @@ Write a task, assign it to an agent, and a [caretaker](https://github.com/Hyperw
 instance on one of your team's machines plans it, does it on a branch and gets it
 reviewed. The tracker shows who did what, what was checked and where it stands.
 
+**📖 Website and guide: <https://hyperwindmill.github.io/caretaker-platform/>**
+
 - **The tracker never executes anything and never calls a model.** Executors
   (caretaker instances, the caretaker-tasks board) connect *out* to the tracker
   with their own keys and do the work. No inbound access to your machines or
