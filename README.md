@@ -70,7 +70,7 @@ Any provider works: Keycloak, Authentik, Zitadel, Entra ID, Google, ...
 
 ## Users, groups and private projects
 
-People appear under **Users** the first time they sign in. Roles live in the
+People appear under **Administration → Users** the first time they sign in. Roles live in the
 tracker, whatever your identity provider: **administrators** manage users and
 groups and see every project; there can be several, and always at least one. A
 person who leaves is deactivated: they are signed out, their access tokens stop
@@ -188,7 +188,7 @@ written to YouTrack.
 1. Set `SECRETS_KEY` (see above) and restart the tracker.
 2. In YouTrack, create a permanent token (profile → Account Security) for an
    account that sees only what you want here.
-3. In the tracker an administrator opens **Connectors → New connector**: name,
+3. In the tracker an administrator opens **Administration → Connectors → New connector**: name,
    address, token, a search in YouTrack's syntax (`project: PAY #Unresolved`) and
    the project the tasks go to. **Test** says how many issues it finds.
 
