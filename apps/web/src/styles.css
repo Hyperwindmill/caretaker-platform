@@ -2170,3 +2170,276 @@ span.users__role {
   gap: 10px;
   margin-top: 4px;
 }
+
+/* --- Connectors and external tasks ---------------------------------------- */
+
+.source-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 0 7px;
+  border-radius: var(--radius-xs);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.source-tag--youtrack {
+  background: #6b57ff;
+}
+
+.source-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.source-state a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.source-key {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.source-key--over {
+  text-decoration: line-through;
+}
+
+.table__source,
+.task-card__source,
+.task-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.table__source {
+  margin-top: 4px;
+}
+
+.section-label__from {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 10px;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.task-detail__external {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+
+.task-detail__external .section-label {
+  display: block;
+  margin-bottom: 12px;
+}
+
+.task-detail__external p {
+  margin: 14px 0 0;
+  font-size: 12px;
+}
+
+.changed-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.changed-text__icon {
+  flex-shrink: 0;
+  color: oklch(0.8 0.15 60);
+}
+
+.changed-text__says {
+  flex: 1 1 240px;
+}
+
+.diff {
+  flex-basis: 100%;
+  max-height: 360px;
+  overflow: auto;
+  padding: 6px 0;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.diff__line {
+  display: flex;
+  gap: 8px;
+  min-height: 1.45em;
+  padding: 0 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diff__line > span {
+  flex: 0 0 8px;
+}
+
+.diff__line--same {
+  color: var(--text-muted);
+}
+
+.diff__line--added {
+  background: oklch(0.72 0.18 145 / 0.14);
+}
+
+.diff__line--removed {
+  background: oklch(0.65 0.2 25 / 0.16);
+}
+
+.textarea.agent-notes {
+  min-height: 60px;
+}
+
+.agent-notes__foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+}
+
+.agent-notes__foot .field__hint {
+  margin-right: auto;
+}
+
+.inbox__icon--reopened {
+  color: oklch(0.8 0.15 60);
+}
+
+.connector {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.connector__body {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.connector__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.connector__query {
+  display: block;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+
+.connector__where {
+  margin-top: 2px;
+  font-size: 12px;
+}
+
+.connector__state {
+  flex: 0 1 280px;
+  min-width: 0;
+}
+
+.connector__error {
+  display: flex;
+  gap: 6px;
+  color: oklch(0.8 0.15 60);
+  overflow-wrap: anywhere;
+}
+
+.connector__error svg,
+.connector-test__error svg,
+.connector-test__count svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.connector__actions {
+  display: flex;
+  gap: 4px;
+}
+
+.connector-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  align-content: flex-start;
+  gap: 24px 32px;
+}
+
+.connector-form > form {
+  flex: 2 1 380px;
+  max-width: 620px;
+}
+
+.textarea.connector-form__query {
+  font-family: var(--font-mono);
+  min-height: 60px;
+  font-size: 12px;
+}
+
+.connector-form__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.connector-test {
+  flex: 1 1 300px;
+  max-width: 400px;
+}
+
+.connector-test__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.connector-test__error,
+.connector-test__count {
+  display: flex;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.connector-test__error {
+  color: var(--danger);
+}
+
+.connector-test__count {
+  margin-bottom: 12px;
+  font-weight: 600;
+}
+
+.connector-test__count svg {
+  color: var(--success);
+}
+
+.connector-test__sample {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.connector-test__sample li {
+  padding: 4px 0;
+}

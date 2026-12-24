@@ -14,7 +14,8 @@ Two rules shape everything:
 - **The tracker never executes and never calls an LLM.** No code runs user
   commands, clones repositories or talks to a model provider.
 - **Every connection starts at the executor.** The tracker never opens a
-  connection to an executor, a machine or a repository.
+  connection to an executor, a machine or a repository. The one thing it calls
+  is another tracker, read-only, through a connector an administrator set up.
 
 ## Layout
 
@@ -47,6 +48,16 @@ pnpm workspace, Node 26, TypeScript, ESM.
     a default; a task picks one at activation and keeps it
     (`tasks.executorId` + `executorProjectId`): v1 tasks live in that
     executor's store.
+  - `src/connectors/` — other trackers, read-only. `types.ts` is what a kind of
+    connector gives (preview, search, look, read), whatever the tracker;
+    `youtrack.ts` is the only kind. `http.ts` is their only way out: https to
+    public addresses, checked on the address the socket connects to, no
+    redirects, time and size limits; private hosts only from
+    `CONNECTOR_PRIVATE_HOSTS`. `services/connectors.ts` configures them,
+    `services/connector_sync.ts` reads them (`startConnectorSync` in
+    `index.ts`; a lease on the row keeps it to one round at a time). No
+    transaction stays open during a call: their routes are the only ones not
+    wrapped in one.
   - `src/mcp/server.ts` — the MCP server at `/mcp`: Streamable HTTP,
     stateless (one server per request), JSON responses, `Bearer ctp_…`
     personal token (`services/tokens.ts`). Each tool call runs in its own
@@ -94,6 +105,14 @@ pnpm workspace, Node 26, TypeScript, ESM.
   API. The one exception: while a task has not been sent to an executor
   (`executorId` null), a person sets its status by hand
   (`setTaskStatus`, `PUT /api/tasks/:key/status`, MCP `task_set_status`) and its checklist (`setTaskChecklist`, `PUT /api/tasks/:key/checklist`, MCP `task_set_checklist`); the checklist goes to the executor in the create request.
+- **External tasks** (`task_sources`, one per issue and connector). Title,
+  objective and comments come from the other tracker and are read-only while
+  the connector exists; the rest is ours, `agentNotes` included. Issues are
+  followed by id, not through the search. Closing the issue finishes the task,
+  once, at the transition (`finishTask`); reopening changes nothing by itself.
+  **External text never reaches an executor without a person**: at activation,
+  with `sendNewText` (web only) or by quoting it. `task_sources.sent` is what
+  the executor has: anything forwarded starts from there.
 - **A board is a view of tasks, never a way to them** (`boards`,
   `services/boards.ts`, `drizzle/0017`). Its columns group the fixed
   statuses, each in one column at most, and a dropped card takes the column's
@@ -131,7 +150,10 @@ pnpm workspace, Node 26, TypeScript, ESM.
   (`web`, `mcp:<name>`).
 - **Secrets are stored hashed.** Session cookies, personal tokens and
   executor tokens: SHA-256 only, shown once. No token can mint a token:
-  executor and personal tokens are created only from the web UI.
+  executor and personal tokens are created only from the web UI. What must be
+  read again (connector tokens) is encrypted instead (`auth/secret_box.ts`, key
+  in `SECRETS_KEY`), in a table that `caretaker_app` can write but not read;
+  it goes in no answer, log or audit entry.
 - **Authentication is generic OIDC** (`openid-client`, code + PKCE). No
   provider-specific code. The verified email (any case) is the key that ties
   a person to their user when issuer or subject change; issuer + subject finds

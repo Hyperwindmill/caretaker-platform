@@ -127,6 +127,20 @@
       "when": 1798094483725,
       "tag": "0017_boards_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798095603832,
+      "tag": "0018_connectors",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798095604856,
+      "tag": "0019_connectors_rls",
+      "breakpoints": true
     }
   ]
 }

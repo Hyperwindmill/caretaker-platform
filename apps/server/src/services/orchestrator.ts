@@ -8,7 +8,7 @@
  * What the tracker asks for:
  * - `list-projects`   GET  /api/projects                   which projects the executor has
  * - `create-task`     POST /api/projects/{id}/tasks        a task activated for the first time
- * - `set-status`      POST /api/tasks/{id}/status          activate again, pause
+ * - `set-status`      POST /api/tasks/{id}/status          activate again, pause, finish (closed in the external tracker)
  * - `post-message`    POST /api/tasks/{id}/messages        a person's comment
  * - `update-details`  PATCH /api/tasks/{id}                title or objective edited here
  * - `sync-tasks`      GET  /api/projects/{id}/tasks        status, checklist, branch of mirrored tasks
@@ -20,7 +20,7 @@ import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-o
 import { z } from 'zod';
 import type { Db, Tx } from '../db/client.js';
 import { inWorkspace } from '../db/client.js';
-import { agents, auditLog, envelopes, executors, projectExecutors, projects, taskMessages, tasks } from '../db/schema.js';
+import { agents, auditLog, envelopes, executors, projectExecutors, projects, taskMessages, tasks, taskSources } from '../db/schema.js';
 import { sha256 } from '../auth/crypto.js';
 import {
   isBoardExecutor,
@@ -295,6 +295,7 @@ async function recordResult(tx: Tx, executor: Executor, result: MessageResult) {
         meta: { event: 'executor-error', purpose: env.purpose, status: result.status },
       });
       await notifyFollowers(tx, task, message.id, 'problem');
+      if (env.purpose === 'create-task' && (await takeCloseOnCreate(tx, task.id))) await finishHere(tx, task);
     }
     return;
   }
@@ -317,7 +318,20 @@ async function recordResult(tx: Tx, executor: Executor, result: MessageResult) {
       .update(tasks)
       .set({ executorTaskId: parsed.data.task.id, executorCursor: null })
       .where(eq(tasks.id, task.id));
-    await applyRemoteTask(tx, { ...task, executorTaskId: parsed.data.task.id }, parsed.data.task, executor);
+    const created = { ...task, executorTaskId: parsed.data.task.id };
+    await applyRemoteTask(tx, created, parsed.data.task, executor);
+    if (await takeCloseOnCreate(tx, task.id)) await enqueueStatus(tx, executor, created, 'done');
+    return;
+  }
+
+  if (env.purpose === 'set-status' && task?.executorProjectId) {
+    // Read what it did now: a finished task that was started again is in no periodic read.
+    const pid = task.executorProjectId;
+    await enqueue(tx, executor, {
+      purpose: `sync-tasks:${pid}`,
+      method: 'GET',
+      path: `/api/projects/${encodeURIComponent(pid)}/tasks`,
+    });
     return;
   }
 
@@ -656,6 +670,70 @@ async function executorFor(tx: Db, task: typeof tasks.$inferSelect, named: strin
   return { executor: chosen.executor, executorProjectId: chosen.link.executorProjectId };
 }
 
+/** The objective as an executor gets it: on an external task, with what our people add to it. */
+export function withNotes(objective: string, notes: string): string {
+  return notes.trim() ? `${objective.trimEnd()}\n\n## Notes\n\n${notes.trim()}`.trimStart() : objective;
+}
+
+async function enqueueStatus(
+  tx: Tx,
+  executor: Executor,
+  task: { id: string; executorTaskId: string | null },
+  status: 'active' | 'paused' | 'done',
+) {
+  await enqueue(tx, executor, {
+    purpose: 'set-status',
+    taskId: task.id,
+    method: 'POST',
+    path: `/api/tasks/${encodeURIComponent(task.executorTaskId!)}/status`,
+    body: { status },
+  });
+}
+
+/** Whether the task's issue was closed while the executor was creating the task; asked once. */
+async function takeCloseOnCreate(tx: Tx, taskId: string): Promise<boolean> {
+  const taken = await tx
+    .update(taskSources)
+    .set({ closeOnCreate: false })
+    .where(and(eq(taskSources.taskId, taskId), eq(taskSources.closeOnCreate, true)))
+    .returning({ id: taskSources.taskId });
+  return taken.length > 0;
+}
+
+/** Marks as done a task that no executor can finish. */
+async function finishHere(tx: Tx, task: typeof tasks.$inferSelect) {
+  await tx.update(tasks).set({ status: 'done', blockedReason: null, updatedAt: new Date() }).where(eq(tasks.id, task.id));
+  const message = await appendMessage(tx, task, {
+    type: 'system',
+    authorKind: 'system',
+    content: `Status ${task.status} → done.`,
+    meta: { event: 'status', before: task.status, after: 'done' },
+  });
+  await notifyFollowers(tx, task, message.id, 'done');
+}
+
+/**
+ * The task's issue was closed in the external tracker: finishes the task.
+ * On an executor that is a request (it stops a running cycle), and the task
+ * is done when the executor says so. Returns the executor asked, if any.
+ */
+export async function finishTask(tx: Tx, task: typeof tasks.$inferSelect): Promise<Executor | null> {
+  if (task.status === 'done') return null;
+  const [executor] = task.executorId ? await tx.select().from(executors).where(eq(executors.id, task.executorId)) : [];
+  if (executor && !executor.revokedAt) {
+    if (task.executorTaskId) {
+      await enqueueStatus(tx, executor, task, 'done');
+      return executor;
+    }
+    if (await hasPending(tx, executor.id, 'create-task', task.id)) {
+      await tx.update(taskSources).set({ closeOnCreate: true }).where(eq(taskSources.taskId, task.id));
+      return executor;
+    }
+  }
+  await finishHere(tx, task);
+  return null;
+}
+
 /**
  * Starts the task on an executor: creates it there the first time, on the
  * executor named or the project's default, and reactivates it afterwards.
@@ -664,7 +742,9 @@ async function executorFor(tx: Db, task: typeof tasks.$inferSelect, named: strin
  */
 export async function activateTask(tx: Db, actor: Actor, key: string, opts: { executorId?: string } = {}) {
   const task = await getTask(tx, actor.principal.workspaceId, key);
-  if (task.status === 'done') throw conflict('The task is done');
+  // An external task can be done here and open again there: then it can start again.
+  const openThere = !!task.source?.connectorId && !task.source.closedAt && !task.source.missingAt;
+  if (task.status === 'done' && !openThere) throw conflict('The task is done');
   const t = tx as unknown as Tx;
   if (task.executorId && (await hasPending(t, task.executorId, 'create-task', task.id))) {
     throw conflict('Already starting on the executor');
@@ -678,13 +758,7 @@ export async function activateTask(tx: Db, actor: Actor, key: string, opts: { ex
     }
     if (row.revokedAt) throw conflict(`${row.name} was revoked`);
     executor = row;
-    await enqueue(t, executor, {
-      purpose: 'set-status',
-      taskId: task.id,
-      method: 'POST',
-      path: `/api/tasks/${encodeURIComponent(task.executorTaskId)}/status`,
-      body: { status: 'active' },
-    });
+    await enqueueStatus(t, executor, task, 'active');
   } else {
     const chosen = await executorFor(tx, task, opts.executorId);
     executor = chosen.executor;
@@ -695,6 +769,10 @@ export async function activateTask(tx: Db, actor: Actor, key: string, opts: { ex
       .update(tasks)
       .set({ executorId: executor.id, executorProjectId: chosen.executorProjectId })
       .where(eq(tasks.id, task.id));
+    if (task.source) {
+      const sent = { title: task.title, objective: task.objective };
+      await tx.update(taskSources).set({ sent }).where(eq(taskSources.taskId, task.id));
+    }
     await enqueue(t, executor, {
       purpose: 'create-task',
       taskId: task.id,
@@ -702,7 +780,7 @@ export async function activateTask(tx: Db, actor: Actor, key: string, opts: { ex
       path: `/api/projects/${encodeURIComponent(chosen.executorProjectId)}/tasks`,
       body: {
         title: task.title,
-        objective: task.objective,
+        objective: withNotes(task.objective, task.agentNotes),
         startActive: true,
         // Items people wrote before the task left: the executor owns them from here.
         ...(task.checklist.length ? { checklist: task.checklist.map(({ text, status }) => ({ text, status })) } : {}),
@@ -726,13 +804,7 @@ export async function pauseTask(tx: Db, actor: Actor, key: string) {
   const [executor] = await tx.select().from(executors).where(eq(executors.id, task.executorId));
   if (!executor) throw notFound('Executor');
   const t = tx as unknown as Tx;
-  await enqueue(t, executor, {
-    purpose: 'set-status',
-    taskId: task.id,
-    method: 'POST',
-    path: `/api/tasks/${encodeURIComponent(task.executorTaskId)}/status`,
-    body: { status: 'paused' },
-  });
+  await enqueueStatus(t, executor, task, 'paused');
   await appendMessage(t, task, {
     type: 'system',
     authorKind: 'user',

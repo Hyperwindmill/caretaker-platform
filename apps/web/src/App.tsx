@@ -14,6 +14,8 @@ import { ExecutorsPage } from './pages/ExecutorsPage';
 import { TokensPage } from './pages/TokensPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { UsersPage } from './pages/UsersPage';
+import { ConnectorsPage } from './pages/ConnectorsPage';
+import { ConnectorPage } from './pages/ConnectorPage';
 import { GroupsPage } from './pages/GroupsPage';
 
 export function App() {
@@ -45,6 +47,9 @@ export function App() {
         <Route path="/users" element={<UsersPage user={me.data.user} />} />
         <Route path="/groups" element={<GroupsPage user={me.data.user} />} />
         <Route path="/executors" element={<ExecutorsPage publicUrl={me.data.publicUrl} />} />
+        <Route path="/connectors" element={<ConnectorsPage user={me.data.user} />} />
+        <Route path="/connectors/new" element={<ConnectorPage />} />
+        <Route path="/connectors/:id" element={<ConnectorPage />} />
         <Route path="/agents" element={<AgentsPage />} />
         <Route path="/tokens" element={<TokensPage />} />
         <Route path="*" element={<div className="empty">Page not found.</div>} />

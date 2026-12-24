@@ -19,7 +19,8 @@ reviewed. The tracker shows who did what, what was checked and where it stands.
   plan → develop → review cycle, instead of a workflow editor.
 
 > Status: early development. Projects, tasks, the timeline, the inbox, sign-in, the
-> orchestrator that hands tasks to caretaker and the MCP server work.
+> orchestrator that hands tasks to caretaker, the YouTrack connector and the MCP
+> server work.
 
 ## Run it
 
@@ -63,6 +64,9 @@ Any provider works: Keycloak, Authentik, Zitadel, Entra ID, Google, ...
 | `OIDC_TRUST_EMAIL` | `true` takes emails as verified when the provider sends no `email_verified` claim (Entra ID, for one). Only for a provider where people cannot choose their own email. |
 | `OIDC_ALLOW_HTTP` | `true` allows a plain-http provider. Development only. |
 | `ALLOWED_EMAILS` | Emails or `@domains` allowed in; matched against verified emails only. Empty: anyone the provider lets in. |
+| `SECRETS_KEY` | Encrypts the connectors' tokens (`openssl rand -base64 32`). Without it connectors are off. |
+| `SECRETS_KEY_PREVIOUS` | The old key while you change it: at startup its tokens move to `SECRETS_KEY`. |
+| `CONNECTOR_PRIVATE_HOSTS` | Private hosts, addresses or ranges connectors may call, comma separated. By default only public `https` addresses. |
 
 ## Users, groups and private projects
 
@@ -120,6 +124,32 @@ tracker never opens a connection to it.
    reviews it with its own agents; status, checklist, branch and every cycle
    come back to the task's timeline. Comments and title or objective edits go
    to caretaker; **Pause** stops it there.
+
+## Work on issues from YouTrack
+
+If your issues live in YouTrack, a connector brings them in as **external
+tasks**, so that your agents can work on them. It only reads: nothing is
+written to YouTrack.
+
+1. Set `SECRETS_KEY` (see above) and restart the tracker.
+2. In YouTrack, create a permanent token (profile → Account Security) for an
+   account that sees only what you want here.
+3. In the tracker an administrator opens **Connectors → New connector**: name,
+   address, token, a search in YouTrack's syntax (`project: PAY #Unresolved`) and
+   the project the tasks go to. **Test** says how many issues it finds.
+
+Every five minutes title, text and comments follow YouTrack, and are changed
+there. Status, priority, labels, assignee, agent and links are yours; the
+issue's state is shown next to its code, for information. When the issue is
+closed the task becomes done (an executor working on it is asked to stop); if it
+is reopened, who follows the task is told and decides. The issues imported are
+followed even when the search no longer finds them.
+
+What is written in YouTrack never reaches an agent by itself. An agent gets the
+text you see when you activate the task; if it changes later, you choose to send
+the new one. A comment from YouTrack reaches it only if you quote it. **Notes for
+the agent** are your own instructions on an external task. Comments restricted
+to a group in YouTrack are not imported.
 
 ## Inbox
 

@@ -6,7 +6,7 @@ import { api, type TaskStatus } from '../api';
 import { ExecutorBinding } from '../components/ExecutorBinding';
 import { MilestoneChip, MilestoneStrip, NewMilestoneButton } from '../components/Milestones';
 import { ProjectAccessButton } from '../components/ProjectAccess';
-import { PriorityLabel, Progress, StatusBadge } from '../components/bits';
+import { PriorityLabel, Progress, SourceState, SourceTag, StatusBadge } from '../components/bits';
 import { fullTime, relativeTime, STATUS_COLORS, STATUS_ORDER } from '../format';
 
 /** The task list: all tasks of the workspace, or one project's at /projects/:slug (?milestone=<id> for one milestone's). */
@@ -16,6 +16,7 @@ export function TasksPage() {
   const [statuses, setStatuses] = useState<TaskStatus[]>([]);
   const [q, setQ] = useState('');
   const [archived, setArchived] = useState(false);
+  const [source, setSource] = useState('');
   const [params, setParams] = useSearchParams();
   const milestone = (slug && params.get('milestone')) || undefined;
 
@@ -25,11 +26,13 @@ export function TasksPage() {
     enabled: !!slug,
   });
   const tasks = useQuery({
-    queryKey: ['tasks', { slug, statuses, q, archived, milestone }],
-    queryFn: () => api.tasks({ project: slug, status: statuses, q, archived, milestone }),
+    queryKey: ['tasks', { slug, statuses, q, archived, source, milestone }],
+    queryFn: () => api.tasks({ project: slug, status: statuses, q, archived, source: source || undefined, milestone }),
     placeholderData: keepPreviousData,
   });
 
+  const connectors = useQuery({ queryKey: ['connectors'], queryFn: api.connectors });
+  const sources = connectors.data?.connectors.filter((c) => !slug || c.projectSlug === slug) ?? [];
   const milestones = useQuery({ queryKey: ['milestones', slug ?? null], queryFn: () => api.milestones(slug) });
   const milestoneOf = useMemo(() => new Map(milestones.data?.map((m) => [m.id, m])), [milestones.data]);
 
@@ -93,6 +96,17 @@ export function TasksPage() {
           </button>
         ))}
         <div className="filters__right">
+          {(sources.length > 0 || source) && (
+            <select className="select select--inline" aria-label="Source" value={source} onChange={(e) => setSource(e.target.value)}>
+              <option value="">Any source</option>
+              <option value="none">Created here</option>
+              {sources.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          )}
           {slug && milestones.data?.length === 0 && <NewMilestoneButton projectSlug={slug} />}
           <label className="checkbox-label">
             <input type="checkbox" checked={archived} onChange={(e) => setArchived(e.target.checked)} />
@@ -107,7 +121,7 @@ export function TasksPage() {
         ) : tasks.data?.length === 0 ? (
           <div className="empty">
             <div className="empty__title">No tasks here yet</div>
-            {statuses.length || q || milestone ? 'Nothing matches these filters.' : 'Create the first one with New task.'}
+            {statuses.length || q || source || milestone ? 'Nothing matches these filters.' : 'Create the first one with New task.'}
           </div>
         ) : (
           <table className="table">
@@ -143,6 +157,12 @@ export function TasksPage() {
                         {l}
                       </span>
                     ))}
+                    {t.source && (
+                      <div className="table__source">
+                        <SourceTag type={t.source.type} name={t.source.name} />
+                        <SourceState source={t.source} />
+                      </div>
+                    )}
                   </td>
                   <td>
                     <StatusBadge status={t.status} />

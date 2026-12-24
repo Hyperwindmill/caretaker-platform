@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { api, type Board, type BoardCards, type BoardColumn, type Milestone, type Task } from '../api';
 import { moveTo, stuck, type Move } from '../board';
 import { AccessDialog } from '../components/AccessDialog';
-import { Avatar, PriorityLabel, Progress, StatusBadge } from '../components/bits';
+import { Avatar, PriorityLabel, Progress, SourceState, SourceTag, StatusBadge } from '../components/bits';
 import { MilestoneChip } from '../components/Milestones';
 import { BoardDialog } from '../components/BoardDialog';
 import { STATUS_COLORS } from '../format';
@@ -283,6 +283,12 @@ function Card(props: {
       <Link to={`/tasks/${t.key}`} className="task-card__title" draggable={false}>
         {t.title}
       </Link>
+      {t.source && (
+        <div className="task-card__source">
+          <SourceTag type={t.source.type} name={t.source.name} />
+          <SourceState source={t.source} />
+        </div>
+      )}
       {t.status === 'blocked' && t.blockedReason && <p className="task-card__reason">{t.blockedReason}</p>}
       {t.labels.length > 0 && (
         <div>

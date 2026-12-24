@@ -1,7 +1,7 @@
 import { and, arrayOverlaps, asc, count, desc, eq, gt, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Db, Tx } from '../db/client.js';
-import { agents, executors, milestones, projects, taskMessages, tasks, users } from '../db/schema.js';
+import { agents, connectors, executors, milestones, projects, taskMessages, tasks, taskSources, users } from '../db/schema.js';
 import { TASK_STATUSES, type TaskMessageType, type TaskStatus } from '../protocol/index.js';
 import type { Actor } from './projects.js';
 import { getProject } from './projects.js';
@@ -10,6 +10,7 @@ import { dropDone, notify, notifyFollowers, type InboxKind } from './notify.js';
 import { getMilestone } from './milestones.js';
 import { findMentions, listPeople } from './people.js';
 import { excerpt } from './text.js';
+import type { ConnectorType } from '../connectors/types.js';
 
 export type Task = typeof tasks.$inferSelect;
 export type TaskMessage = typeof taskMessages.$inferSelect;
@@ -31,13 +32,15 @@ export interface TaskInput {
   milestoneId?: string | null;
 }
 
-export type TaskPatch = Partial<TaskInput> & { archived?: boolean };
+export type TaskPatch = Partial<TaskInput> & { archived?: boolean; agentNotes?: string };
 
 export interface TaskFilter {
   projectSlug?: string;
   status?: TaskStatus[];
   assigneeAgentId?: string;
   assigneeUserId?: string;
+  /** Only the tasks this connector brought in, or with `none` only those that came from nowhere else. */
+  source?: string;
   milestoneId?: string;
   includeArchived?: boolean;
   q?: string;
@@ -52,6 +55,24 @@ export interface TaskFilter {
   order?: 'activity' | 'priority';
 }
 
+/** Where an external task comes from, as people see it. */
+export interface SourceView {
+  /** Null once the connector was removed: from then on the task is ours to edit. */
+  connectorId: string | null;
+  type: ConnectorType;
+  /** The connector's name. */
+  name: string;
+  key: string;
+  url: string;
+  state: string;
+  reporter: string | null;
+  closedAt: Date | null;
+  missingAt: Date | null;
+  checkedAt: Date;
+  /** The title and text the executor still has, when they changed since: a person sends the new ones. */
+  outdated: { title: string; objective: string } | null;
+}
+
 /** A task with the names the list and detail views show next to it. */
 export interface TaskView extends Task {
   projectSlug: string;
@@ -61,6 +82,8 @@ export interface TaskView extends Task {
   reporterName: string | null;
   /** The executor the task was sent to, if any. */
   executorName: string | null;
+  /** Set on a task that a connector brought in. */
+  source: SourceView | null;
   milestoneName: string | null;
 }
 
@@ -74,6 +97,8 @@ const taskViewColumns = {
   assigneeUserName: users.name,
   reporterName: reporters.name,
   executorName: executors.name,
+  source: taskSources,
+  connectorName: connectors.name,
   milestoneName: milestones.name,
 };
 
@@ -85,10 +110,29 @@ function toView(row: {
   assigneeUserName: string | null;
   reporterName: string | null;
   executorName: string | null;
+  source: typeof taskSources.$inferSelect | null;
+  connectorName: string | null;
   milestoneName: string | null;
 }): TaskView {
-  const { task, ...rest } = row;
-  return { ...task, ...rest };
+  const { task, source, connectorName, ...rest } = row;
+  return { ...task, ...rest, source: source && toSource(task, source, connectorName) };
+}
+
+function toSource(task: Task, s: typeof taskSources.$inferSelect, connectorName: string | null): SourceView {
+  const changed = !!task.executorTaskId && !!s.sent && (s.sent.title !== task.title || s.sent.objective !== task.objective);
+  return {
+    connectorId: s.connectorId,
+    type: s.type,
+    name: connectorName ?? s.connectorName,
+    key: s.externalKey,
+    url: s.url,
+    state: s.state,
+    reporter: s.reporter,
+    closedAt: s.closedAt,
+    missingAt: s.missingAt,
+    checkedAt: s.checkedAt,
+    outdated: changed ? s.sent : null,
+  };
 }
 
 function cleanLabels(labels: string[] | undefined): string[] | undefined {
@@ -96,7 +140,7 @@ function cleanLabels(labels: string[] | undefined): string[] | undefined {
   return [...new Set(labels.map((l) => l.trim()).filter(Boolean))];
 }
 
-function truncate(content: string): string {
+export function truncate(content: string): string {
   if (content.length <= MAX_MESSAGE_CHARS) return content;
   const omitted = content.length - MAX_MESSAGE_CHARS;
   return `${content.slice(0, MAX_MESSAGE_CHARS)}\n[truncated: ${omitted} characters omitted]`;
@@ -127,11 +171,12 @@ function taskConditions(workspaceId: string, filter: TaskFilter): SQL | undefine
   if (filter.status?.length) conds.push(inArray(tasks.status, filter.status));
   if (filter.assigneeAgentId) conds.push(eq(tasks.assigneeAgentId, filter.assigneeAgentId));
   if (filter.assigneeUserId) conds.push(eq(tasks.assigneeUserId, filter.assigneeUserId));
+  if (filter.source) conds.push(filter.source === 'none' ? isNull(taskSources.taskId) : eq(taskSources.connectorId, filter.source));
   if (filter.milestoneId) conds.push(eq(tasks.milestoneId, filter.milestoneId));
   if (!filter.includeArchived) conds.push(eq(tasks.archived, false));
   if (filter.q?.trim()) {
     const like = `%${filter.q.trim().replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
-    conds.push(or(ilike(tasks.title, like), ilike(tasks.key, like))!);
+    conds.push(or(ilike(tasks.title, like), ilike(tasks.key, like), ilike(taskSources.externalKey, like))!);
   }
   if (filter.projectIds) conds.push(inArray(tasks.projectId, filter.projectIds));
   if (filter.labels?.length) conds.push(arrayOverlaps(tasks.labels, filter.labels));
@@ -145,6 +190,7 @@ export async function countTasks(db: Db, workspaceId: string, filter: TaskFilter
     .select({ status: tasks.status, n: count() })
     .from(tasks)
     .innerJoin(projects, eq(projects.id, tasks.projectId))
+    .leftJoin(taskSources, eq(taskSources.taskId, tasks.id))
     .where(taskConditions(workspaceId, filter))
     .groupBy(tasks.status);
   return new Map(rows.map((r) => [r.status, r.n]));
@@ -159,6 +205,8 @@ export async function listTasks(db: Db, workspaceId: string, filter: TaskFilter 
     .leftJoin(users, eq(users.id, tasks.assigneeUserId))
     .leftJoin(reporters, eq(reporters.id, tasks.reporterUserId))
     .leftJoin(executors, eq(executors.id, tasks.executorId))
+    .leftJoin(taskSources, eq(taskSources.taskId, tasks.id))
+    .leftJoin(connectors, eq(connectors.id, taskSources.connectorId))
     .leftJoin(milestones, eq(milestones.id, tasks.milestoneId))
     .where(taskConditions(workspaceId, filter))
     .orderBy(...(filter.order === 'priority' ? [desc(tasks.priority), asc(tasks.createdAt)] : [desc(tasks.updatedAt)]))
@@ -175,6 +223,8 @@ export async function getTask(db: Db, workspaceId: string, key: string): Promise
     .leftJoin(users, eq(users.id, tasks.assigneeUserId))
     .leftJoin(reporters, eq(reporters.id, tasks.reporterUserId))
     .leftJoin(executors, eq(executors.id, tasks.executorId))
+    .leftJoin(taskSources, eq(taskSources.taskId, tasks.id))
+    .leftJoin(connectors, eq(connectors.id, taskSources.connectorId))
     .leftJoin(milestones, eq(milestones.id, tasks.milestoneId))
     .where(and(eq(tasks.workspaceId, workspaceId), eq(tasks.key, key)));
   if (!row) throw notFound(`Task ${key}`);
@@ -188,13 +238,16 @@ export async function appendMessage(
   task: { id: string; workspaceId: string },
   msg: {
     type: TaskMessageType;
-    authorKind: 'user' | 'agent' | 'executor' | 'system';
+    authorKind: TaskMessage['authorKind'];
     authorUserId?: string | null;
     authorLabel?: string | null;
     content: string;
     meta?: Record<string, unknown>;
     executorMessageId?: string | null;
+    externalMessageId?: string | null;
     quotedMessageId?: string | null;
+    /** When it was written, if not now. */
+    createdAt?: Date;
   },
 ): Promise<TaskMessage> {
   const [{ n }] = await tx
@@ -215,6 +268,8 @@ export async function appendMessage(
       content: truncate(msg.content),
       meta: msg.meta ?? {},
       executorMessageId: msg.executorMessageId ?? null,
+      externalMessageId: msg.externalMessageId ?? null,
+      ...(msg.createdAt ? { createdAt: msg.createdAt } : {}),
       quotedMessageId: msg.quotedMessageId ?? null,
     })
     .returning();
@@ -276,7 +331,12 @@ async function notifyAssignee(tx: Tx, actor: Actor, task: Task, message: TaskMes
 }
 
 /** Field names as the timeline says them, where they differ from the API's. */
-const FIELD_WORDS: Record<string, string> = { assigneeAgentId: 'agent', assigneeUserId: 'assignee', milestoneId: 'milestone' };
+const FIELD_WORDS: Record<string, string> = {
+  assigneeAgentId: 'agent',
+  assigneeUserId: 'assignee',
+  milestoneId: 'milestone',
+  agentNotes: 'notes for the agent',
+};
 
 const PATCHABLE = [
   'title',
@@ -287,6 +347,7 @@ const PATCHABLE = [
   'assigneeUserId',
   'milestoneId',
   'archived',
+  'agentNotes',
 ] as const;
 
 /**
@@ -323,6 +384,12 @@ export async function updateTask(db: Db, actor: Actor, key: string, patch: TaskP
     before[field] = old;
   }
   if (Object.keys(changes).length === 0) return current;
+  if (current.source?.connectorId && ('title' in changes || 'objective' in changes)) {
+    throw conflict(`The title and text of this task come from ${current.source.name}: change them there`);
+  }
+  if ('agentNotes' in changes && !current.source) {
+    throw badRequest('Notes for the agent are for external tasks: write in the objective');
+  }
   await db.transaction(async (tx) => {
     await tx
       .update(tasks)

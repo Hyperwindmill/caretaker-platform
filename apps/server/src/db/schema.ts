@@ -42,16 +42,17 @@ export const taskStatus = pgEnum('task_status', TASK_STATUS_VALUES);
 export const taskMessageType = pgEnum('task_message_type', TASK_MESSAGE_TYPES);
 /** An admin manages people, groups and access, and sees every project. The tracker decides it, never a claim of the identity provider. */
 export const memberRole = pgEnum('member_role', ['admin', 'member', 'viewer']);
-export const actorKind = pgEnum('actor_kind', ['user', 'agent', 'executor', 'system']);
+export const actorKind = pgEnum('actor_kind', ['user', 'agent', 'executor', 'system', 'external']);
 export const taskPriority = pgEnum('task_priority', ['none', 'low', 'medium', 'high', 'urgent']);
 export const executorKind = pgEnum('executor_kind', ['caretaker', 'board', 'claude_project', 'other']);
 export const taskLinkType = pgEnum('task_link_type', ['depends_on', 'relates_to']);
 /** Why something is in a person's inbox. */
-export const inboxKind = pgEnum('inbox_kind', ['quote', 'mention', 'assigned', 'comment', 'done', 'problem']);
+export const inboxKind = pgEnum('inbox_kind', ['quote', 'mention', 'assigned', 'comment', 'done', 'problem', 'reopened']);
 /** Who sees a project: everyone in the workspace, or only who has access to it. */
 export const projectVisibility = pgEnum('project_visibility', ['workspace', 'private']);
 /** A manager also decides who sees the project. */
 export const projectRole = pgEnum('project_role', ['member', 'manager']);
+export const connectorType = pgEnum('connector_type', ['youtrack']);
 /** What a board is shared for: an editor also changes it and decides who sees it. */
 export const boardRole = pgEnum('board_role', ['viewer', 'editor']);
 export const envelopeState = pgEnum('envelope_state', ['queued', 'offered', 'done']);
@@ -376,6 +377,8 @@ export const tasks = pgTable(
     seq: integer('seq').notNull(),
     title: text('title').notNull(),
     objective: text('objective').notNull().default(''),
+    /** On an external task: what our people tell the agent, sent after the objective. */
+    agentNotes: text('agent_notes').notNull().default(''),
     status: taskStatus('status').notNull().default('draft'),
     priority: taskPriority('priority').notNull().default('none'),
     labels: text('labels').array().notNull().default(sql`'{}'::text[]`),
@@ -435,6 +438,8 @@ export const taskMessages = pgTable(
     meta: jsonb('meta').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
     /** Id of the message on the executor, when mirrored. Dedupes re-reads. */
     executorMessageId: text('executor_message_id'),
+    /** Id of the comment in the external tracker, when a connector brought it in. */
+    externalMessageId: text('external_message_id'),
     /** The message of the same task this comment answers. */
     quotedMessageId: uuid('quoted_message_id').references((): AnyPgColumn => taskMessages.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
@@ -442,6 +447,7 @@ export const taskMessages = pgTable(
   (t) => [
     uniqueIndex('task_messages_task_n_idx').on(t.taskId, t.n),
     uniqueIndex('task_messages_task_exec_idx').on(t.taskId, t.executorMessageId),
+    uniqueIndex('task_messages_task_ext_idx').on(t.taskId, t.externalMessageId),
     index('task_messages_quoted_idx').on(t.quotedMessageId),
   ],
 );
@@ -587,6 +593,100 @@ export const boardAccess = pgTable(
     }).onDelete('cascade'),
     check('board_access_one_subject', sql`num_nonnulls(${t.userId}, ${t.groupId}) = 1`),
   ],
+);
+
+// --- Connectors -------------------------------------------------------------
+
+export interface ConnectorConfig {
+  /** Where the external tracker is, without a trailing slash. */
+  baseUrl: string;
+  /** What to import, in the external tracker's own search syntax. */
+  query: string;
+}
+
+/**
+ * A connector reads the issues a search finds in another tracker and keeps
+ * them as external tasks of one project. It only reads: nothing is written
+ * to the other side. Its token is in `connector_secrets`.
+ */
+export const connectors = pgTable(
+  'connectors',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    /** Where its tasks go; fixed. */
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    type: connectorType('type').notNull(),
+    /** Shown on the tag of its tasks. */
+    name: text('name').notNull(),
+    config: jsonb('config').$type<ConnectorConfig>().notNull(),
+    /** Last time everything was read. */
+    syncedAt: timestamp('synced_at', { withTimezone: true }),
+    nextSyncAt: timestamp('next_sync_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Held by the process that is reading, so that two never do it at once. */
+    leasedUntil: timestamp('leased_until', { withTimezone: true }),
+    failures: integer('failures').notNull().default(0),
+    lastError: text('last_error'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('connectors_workspace_idx').on(t.workspaceId), index('connectors_next_sync_idx').on(t.nextSyncAt)],
+);
+
+/**
+ * A connector's token, encrypted (auth/secret_box.ts). The role that serves
+ * people can write it and never read it (drizzle/0019).
+ */
+export const connectorSecrets = pgTable('connector_secrets', {
+  connectorId: uuid('connector_id')
+    .primaryKey()
+    .references(() => connectors.id, { onDelete: 'cascade' }),
+  workspaceId: uuid('workspace_id')
+    .notNull()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  secret: text('secret').notNull(),
+});
+
+/** Where an external task comes from. The task keeps it when its connector is removed. */
+export const taskSources = pgTable(
+  'task_sources',
+  {
+    taskId: uuid('task_id')
+      .primaryKey()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    connectorId: uuid('connector_id').references(() => connectors.id, { onDelete: 'set null' }),
+    type: connectorType('type').notNull(),
+    /** The connector's name when it was removed; until then the connector has it. */
+    connectorName: text('connector_name').notNull(),
+    /** The issue's permanent id there, and the one people read ("PAY-214"). */
+    externalId: text('external_id').notNull(),
+    externalKey: text('external_key').notNull(),
+    url: text('url').notNull(),
+    /** Its state there, for information. */
+    state: text('state').notNull(),
+    reporter: text('reporter'),
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+    /** Since when it is not found there: deleted, or no longer visible to the token. */
+    missingAt: timestamp('missing_at', { withTimezone: true }),
+    /** What tells that it changed: read again when these differ. */
+    externalUpdatedAt: timestamp('external_updated_at', { withTimezone: true }),
+    commentsCount: integer('comments_count'),
+    /** Last time it was looked at, and last time it was read whole. */
+    checkedAt: timestamp('checked_at', { withTimezone: true }).notNull().defaultNow(),
+    readAt: timestamp('read_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Closed there while the executor was still creating the task: finish it as soon as it exists. */
+    closeOnCreate: boolean('close_on_create').notNull().default(false),
+    /** The title and text the executor has. Newer ones reach it only when a person sends them. */
+    sent: jsonb('sent').$type<{ title: string; objective: string }>(),
+  },
+  (t) => [uniqueIndex('task_sources_external_idx').on(t.connectorId, t.externalId)],
 );
 
 // --- Custom fields --------------------------------------------------------

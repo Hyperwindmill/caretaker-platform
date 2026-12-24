@@ -1,6 +1,6 @@
-import { ChevronsUp, ChevronUp, Minus, ChevronDown, AlertTriangle, Quote as QuoteIcon } from 'lucide-react';
-import type { Mention, Priority, Quote, TaskStatus } from '../api';
-import { checklistProgress, initials, PRIORITY_LABELS, STATUS_COLORS } from '../format';
+import { ChevronsUp, ChevronUp, Minus, ChevronDown, AlertTriangle, ExternalLink, Plug, Quote as QuoteIcon } from 'lucide-react';
+import type { ConnectorType, Mention, Priority, Quote, TaskSource, TaskStatus } from '../api';
+import { checklistProgress, initials, PRIORITY_LABELS, STATUS_COLORS, TRACKERS } from '../format';
 import { mentionPattern, renderMarkdown } from '../markdown';
 import { useMemo, type ReactNode } from 'react';
 
@@ -8,6 +8,32 @@ export function StatusBadge({ status }: { status: TaskStatus }) {
   return (
     <span className="badge" style={{ background: STATUS_COLORS[status] }}>
       {status}
+    </span>
+  );
+}
+
+/** Where something comes from: the connector's name, in its tracker's colour. */
+export function SourceTag({ type, name }: { type: ConnectorType; name: string }) {
+  return (
+    <span className={`source-tag source-tag--${type}`}>
+      <Plug size={11} /> {name}
+    </span>
+  );
+}
+
+/** The issue's code and state there; struck through once it is closed or gone. */
+export function SourceState({ source: s, link }: { source: TaskSource; link?: boolean }) {
+  const code = <span className={s.closedAt || s.missingAt ? 'source-key source-key--over' : 'source-key'}>{s.key}</span>;
+  return (
+    <span className="source-state">
+      {link && !s.missingAt ? (
+        <a href={s.url} target="_blank" rel="noreferrer" title={`Open in ${TRACKERS[s.type]}`}>
+          {code} <ExternalLink size={11} />
+        </a>
+      ) : (
+        code
+      )}
+      <span>{s.missingAt ? `Not found in ${TRACKERS[s.type]}` : s.state}</span>
     </span>
   );
 }

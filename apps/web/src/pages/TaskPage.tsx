@@ -1,14 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, ArchiveRestore, ArrowDownNarrowWide, ArrowUpNarrowWide, Check, Circle, CircleCheck, CircleDot, CircleSlash, Info, Link2, Pause, Pencil, Play, Quote as QuoteIcon, X } from 'lucide-react';
+import { AlertTriangle, Archive, ArchiveRestore, ArrowDownNarrowWide, ArrowUpNarrowWide, Check, Circle, CircleCheck, CircleDot, CircleSlash, Info, Link2, Lock, Pause, Pencil, Play, Quote as QuoteIcon, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router';
-import { api, type ChecklistItem, type Priority, type Quote, type Task, type TaskMessage, type TaskStatus } from '../api';
-import { Markdown, QuoteBlock, StatusBadge } from '../components/bits';
+import { api, type ChecklistItem, type Priority, type Quote, type Task, type TaskMessage, type TaskSource, type TaskStatus } from '../api';
+import { Markdown, QuoteBlock, SourceState, SourceTag, StatusBadge } from '../components/bits';
 import { Composer } from '../components/Composer';
 import { MilestoneField } from '../components/Milestones';
 import { TaskLinks } from '../components/TaskLinks';
 import { TaskTextFields } from '../components/TaskTextFields';
-import { fullTime, PRIORITY_LABELS, PRIORITY_ORDER, relativeTime, STATUS_COLORS, STATUS_ORDER } from '../format';
+import { lineDiff } from '../diff';
+import { fullTime, PRIORITY_LABELS, PRIORITY_ORDER, relativeTime, STATUS_COLORS, STATUS_ORDER, TRACKERS } from '../format';
 
 export function TaskPage() {
   const { key } = useParams() as { key: string };
@@ -17,13 +18,12 @@ export function TaskPage() {
   const task = useQuery({
     queryKey: ['task', key],
     queryFn: () => api.task(key),
-    refetchInterval: (q) => (q.state.data?.executorTaskId && q.state.data.status !== 'done' ? 5000 : false),
+    refetchInterval: (q) => refreshEvery(q.state.data),
   });
-  const live = !!task.data?.executorTaskId && task.data.status !== 'done';
   const messages = useQuery({
     queryKey: ['messages', key],
     queryFn: () => api.messages(key),
-    refetchInterval: live ? 5000 : false,
+    refetchInterval: refreshEvery(task.data),
   });
   const executors = useQuery({ queryKey: ['executors'], queryFn: api.executors });
   const project = useQuery({
@@ -85,12 +85,24 @@ export function TaskPage() {
     },
   });
 
+  const sendText = useMutation({
+    mutationFn: () => api.sendText(key),
+    onSuccess: (t) => {
+      qc.setQueryData(['task', key], t);
+      void qc.invalidateQueries({ queryKey: ['messages', key] });
+    },
+  });
+
   if (task.error) return <div className="empty">{task.error.message}</div>;
   if (!task.data) return null;
   const t = task.data;
   // Until the task is sent to an executor, its status is the people's to move.
   const manual = !t.executorId;
-  const canActivate = t.executorTaskId ? CAN_ACTIVATE.includes(t.status) : manual && t.status !== 'done';
+  // While its connector is there, title and text of an external task are changed in the other tracker.
+  const external = !!t.source?.connectorId;
+  // Finished here and open again there: it can start again.
+  const openAgain = external && t.status === 'done' && !t.source!.closedAt && !t.source!.missingAt;
+  const canActivate = t.executorTaskId ? CAN_ACTIVATE.includes(t.status) || openAgain : manual && t.status !== 'done';
   // A task not created on an executor yet can go to any of its project's executors.
   const choices = !t.executorTaskId && canActivate ? (project.data?.executors ?? []) : [];
   const preselected = t.executorId ?? project.data?.defaultExecutorId ?? '';
@@ -103,6 +115,7 @@ export function TaskPage() {
         onClearQuote={() => setQuote(null)}
         focusKey={quoted}
         onSent={() => setQuote(null)}
+        hint={external ? `Goes to the team and the agent, not to ${TRACKERS[t.source!.type]}.` : undefined}
       />
     </div>
   );
@@ -159,9 +172,11 @@ export function TaskPage() {
               <Pause size={13} /> Pause
             </button>
           )}
-          <button className="btn" onClick={() => setEditing('title')} disabled={!!editing}>
-            <Pencil size={13} /> Edit
-          </button>
+          {!external && (
+            <button className="btn" onClick={() => setEditing('title')} disabled={!!editing}>
+              <Pencil size={13} /> Edit
+            </button>
+          )}
           <button className="btn" onClick={() => update.mutate({ archived: !t.archived })}>
             {t.archived ? <ArchiveRestore size={13} /> : <Archive size={13} />} {t.archived ? 'Unarchive' : 'Archive'}
           </button>
@@ -182,10 +197,16 @@ export function TaskPage() {
             ) : (
               <>
                 {control.error && <div className="form-error">{control.error.message}</div>}
+                {t.source && (
+                  <div className="task-source">
+                    <SourceTag type={t.source.type} name={t.source.name} />
+                    <SourceState source={t.source} link />
+                  </div>
+                )}
                 <h1
-                  className="task-detail__title task-detail__editable"
-                  title="Double-click to edit"
-                  onDoubleClick={() => setEditing('title')}
+                  className={external ? 'task-detail__title' : 'task-detail__title task-detail__editable'}
+                  title={external ? undefined : 'Double-click to edit'}
+                  onDoubleClick={() => !external && setEditing('title')}
                 >
                   {t.title}
                 </h1>
@@ -194,23 +215,55 @@ export function TaskPage() {
                     <strong>Blocked.</strong> {t.blockedReason}
                   </div>
                 )}
+                {t.source?.outdated && (
+                  <ChangedText
+                    task={t}
+                    source={t.source}
+                    outdated={t.source.outdated}
+                    busy={sendText.isPending}
+                    error={sendText.error?.message}
+                    onSend={() => sendText.mutate()}
+                  />
+                )}
                 <section className="task-detail__section">
-                  <span className="section-label">Objective</span>
+                  <span className="section-label">
+                    Objective
+                    {external && (
+                      <span className="section-label__from">
+                        <Lock size={11} /> from {TRACKERS[t.source!.type]}
+                      </span>
+                    )}
+                  </span>
                   <div
-                    className="task-detail__editable"
-                    title="Double-click to edit"
+                    className={external ? undefined : 'task-detail__editable'}
+                    title={external ? undefined : 'Double-click to edit'}
                     onDoubleClick={(e) => {
-                      if (!(e.target as HTMLElement).closest('a')) setEditing('objective');
+                      if (!external && !(e.target as HTMLElement).closest('a')) setEditing('objective');
                     }}
                   >
                     {t.objective ? (
                       <Markdown source={t.objective} />
                     ) : (
-                      <span className="faint">No objective yet. Double-click to write one.</span>
+                      <span className="faint">
+                        {external ? `No description in ${TRACKERS[t.source!.type]}.` : 'No objective yet. Double-click to write one.'}
+                      </span>
                     )}
                   </div>
                 </section>
               </>
+            )}
+            {t.source && (
+              <section className="task-detail__section">
+                <label className="section-label" htmlFor="agent-notes">
+                  Notes for the agent
+                </label>
+                <AgentNotes
+                  key={key}
+                  notes={t.agentNotes}
+                  error={update.error?.message}
+                  onSave={(agentNotes) => update.mutateAsync({ agentNotes })}
+                />
+              </section>
             )}
             <section className="task-detail__section">
               <span className="section-label">Checklist</span>
@@ -237,6 +290,7 @@ export function TaskPage() {
               {order === 'desc' && comment}
               <Timeline
                 messages={messages.data ?? []}
+                source={t.source}
                 order={order}
                 target={linked ? Number(linked) : undefined}
                 onQuote={(m) => {
@@ -383,6 +437,30 @@ export function TaskPage() {
               <span className="props__key">Created</span>
               <span className="props__value muted">{fullTime(t.createdAt)}</span>
             </div>
+            {t.source && (
+              <div className="task-detail__external">
+                <span className="section-label">In {TRACKERS[t.source.type]}</span>
+                <div className="props">
+                  <span className="props__key">State</span>
+                  <span className="props__value">{t.source.missingAt ? 'Not found' : t.source.state}</span>
+                  {t.source.reporter && (
+                    <>
+                      <span className="props__key">Reporter</span>
+                      <span className="props__value">{t.source.reporter}</span>
+                    </>
+                  )}
+                  <span className="props__key">Synced</span>
+                  <span className="props__value" title={fullTime(t.source.checkedAt)}>
+                    {relativeTime(t.source.checkedAt)}
+                  </span>
+                </div>
+                <p className="faint">
+                  {external
+                    ? `For information. The status above is ours: it changes from there only when the issue is closed, and becomes done.`
+                    : 'The connector was removed: this is how the issue was then, and nothing updates it.'}
+                </p>
+              </div>
+            )}
             <p className="faint" style={{ fontSize: 12, marginTop: 24, display: 'flex', gap: 6 }}>
               <Info size={14} style={{ flexShrink: 0, marginTop: 1 }} />
               The assignee follows the task and gets its updates in the inbox, as the reporter does. The agent does the
@@ -611,6 +689,95 @@ function Checklist({ taskKey, items, editable }: { taskKey: string; items: Check
   );
 }
 
+/** Every 5 seconds while an executor works, now and then for what a connector may change. */
+function refreshEvery(t: Task | undefined): number | false {
+  if (t?.executorTaskId && t.status !== 'done') return 5000;
+  return t?.source?.connectorId ? 30_000 : false;
+}
+
+/** The text changed in the other tracker after the task was sent: a person decides whether the agent gets it. */
+function ChangedText(props: {
+  task: Task;
+  source: TaskSource;
+  outdated: { title: string; objective: string };
+  busy: boolean;
+  error?: string;
+  onSend: () => void;
+}) {
+  const { task: t, outdated } = props;
+  const [open, setOpen] = useState(false);
+  const executor = t.executorName ?? 'The executor';
+  const text = (v: { title: string; objective: string }) => `${v.title}\n\n${v.objective}`;
+  return (
+    <div className="notice-banner changed-text">
+      <AlertTriangle size={16} className="changed-text__icon" />
+      <div className="changed-text__says">
+        <strong>The text changed in {TRACKERS[props.source.type]}.</strong> {executor} has the earlier version.
+        {props.error && <div className="form-error">{props.error}</div>}
+      </div>
+      <button type="button" className="btn btn--ghost" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? 'Hide the change' : 'See the change'}
+      </button>
+      <button type="button" className="btn btn--primary" disabled={props.busy} onClick={props.onSend}>
+        Send the new text
+      </button>
+      {open && (
+        <div className="diff">
+          {lineDiff(text(outdated), text(t)).map((l, i) => (
+            <div key={i} className={`diff__line diff__line--${l.kind}`}>
+              <span aria-label={l.kind === 'same' ? undefined : l.kind}>{l.kind === 'added' ? '+' : l.kind === 'removed' ? '−' : ''}</span>
+              {l.text}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AgentNotes({ notes, error, onSave }: { notes: string; error?: string; onSave: (notes: string) => Promise<unknown> }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const changed = draft !== null && draft !== notes;
+  const save = () => {
+    if (!changed) return setDraft(null);
+    // If it fails the text stays, with the error.
+    onSave(draft).then(
+      () => setDraft(null),
+      () => {},
+    );
+  };
+  return (
+    <>
+      <textarea
+        id="agent-notes"
+        className="textarea agent-notes"
+        rows={2}
+        value={draft ?? notes}
+        placeholder="What the agent should know that the issue does not say"
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) save();
+          if (e.key === 'Escape') setDraft(null);
+        }}
+      />
+      <div className="agent-notes__foot">
+        <span className="field__hint">Only here. The agent gets them after the objective.</span>
+        {changed && (
+          <>
+            <button type="button" className="btn btn--sm" onClick={() => setDraft(null)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn--primary btn--sm" onClick={save}>
+              Save
+            </button>
+          </>
+        )}
+      </div>
+      {changed && error && <div className="form-error">{error}</div>}
+    </>
+  );
+}
+
 const CAN_ACTIVATE: Task['status'][] = ['draft', 'paused', 'blocked'];
 const CAN_PAUSE: Task['status'][] = ['planning', 'active', 'reviewing'];
 
@@ -666,11 +833,14 @@ function useTimelineOrder(): [TimelineOrder, (o: TimelineOrder) => void] {
 
 function Timeline({
   messages,
+  source,
   order,
   target,
   onQuote,
 }: {
   messages: TaskMessage[];
+  /** Marks the comments written in the other tracker. */
+  source: TaskSource | null;
   order: TimelineOrder;
   /** The message the page's address points at. */
   target?: number;
@@ -703,9 +873,10 @@ function Timeline({
           <article key={m.id} id={`m-${m.n}`} className={m.n === target ? 'msg msg--target' : 'msg'}>
             <div className="msg__head">
               <span className="msg__author">{author(m)}</span>
+              {m.authorKind === 'external' && source && <SourceTag type={source.type} name={source.name} />}
               {m.type !== 'chat' && <span className={`msg__type msg__type--${m.type}`}>{cycleLabel(m) ?? m.type}</span>}
               <span className="msg__actions">
-                {m.content.trim() && (
+                {m.content.trim() && !m.meta.removed && (
                   <button type="button" className="btn btn--ghost btn--sm" onClick={() => onQuote(m)}>
                     <QuoteIcon size={12} /> Quote
                   </button>

@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Check, Play, Reply, Undo2 } from 'lucide-react';
+import { AlertTriangle, Check, Play, Reply, RotateCcw, Undo2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, type BlockedTask, type InboxItem } from '../api';
@@ -206,6 +206,7 @@ const SAYS: Record<InboxItem['kind'], string> = {
   assigned: 'assigned this task to you',
   done: 'finished the task',
   problem: 'reported a problem',
+  reopened: 'reopened the issue',
 };
 
 function Item({ item: i, reply, onRead }: { item: InboxItem; reply: ReplyState; onRead: (read: boolean) => void }) {
@@ -213,9 +214,9 @@ function Item({ item: i, reply, onRead }: { item: InboxItem; reply: ReplyState; 
   const conversation = i.kind === 'quote' || i.kind === 'mention' || i.kind === 'comment';
   return (
     <div className={`inbox__item ${i.read ? 'inbox__item--read' : ''}`}>
-      {i.kind === 'done' || i.kind === 'problem' ? (
+      {i.kind === 'done' || i.kind === 'problem' || i.kind === 'reopened' ? (
         <span className={`avatar inbox__icon inbox__icon--${i.kind}`} aria-hidden="true">
-          {i.kind === 'done' ? <Check size={14} /> : <AlertTriangle size={14} />}
+          {i.kind === 'done' ? <Check size={14} /> : i.kind === 'reopened' ? <RotateCcw size={14} /> : <AlertTriangle size={14} />}
         </span>
       ) : (
         <Avatar name={m.author} />
@@ -231,7 +232,7 @@ function Item({ item: i, reply, onRead }: { item: InboxItem; reply: ReplyState; 
           {!i.read && <span className="inbox__unread" role="img" aria-label="Unread" />}
         </div>
         {i.kind === 'quote' && m.quote && <QuoteBlock quote={m.quote} />}
-        {(conversation || i.kind === 'problem') && (
+        {(conversation || i.kind === 'problem' || i.kind === 'reopened') && (
           <div className="inbox__text">
             <MentionText text={m.excerpt} mentions={m.mentions} />
           </div>

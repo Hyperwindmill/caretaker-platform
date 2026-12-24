@@ -13,6 +13,12 @@ export interface Config {
   allowedEmails: string[];
   /** Secure cookies: on unless the public URL is plain http. */
   secureCookies: boolean;
+  /** Encrypts the connectors' tokens. Without it connectors are off. */
+  secretsKey: string;
+  /** The key before this one: its secrets are encrypted again at startup. */
+  secretsKeyPrevious: string;
+  /** Private hosts, addresses and ranges connectors may call. */
+  connectorPrivateHosts: string;
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -47,5 +53,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       .map((s) => s.trim())
       .filter(Boolean),
     secureCookies: publicUrl.startsWith('https://'),
+    secretsKey: env.SECRETS_KEY?.trim() ?? '',
+    secretsKeyPrevious: env.SECRETS_KEY_PREVIOUS?.trim() ?? '',
+    connectorPrivateHosts: env.CONNECTOR_PRIVATE_HOSTS ?? '',
   };
 }
