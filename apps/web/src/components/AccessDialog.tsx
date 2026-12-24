@@ -139,7 +139,7 @@ export function AccessDialog<R extends string>({
                 find={find}
                 taken={(o) => (listed.has(`${o.kind}:${o.id}`) ? 'has access' : null)}
                 disabled={change.isPending}
-                onPick={(o) => change.mutate(() => source.grant({ kind: o.kind, id: o.id, role: given }))}
+                onPick={(o) => change.mutate(() => source.grant({ kind: o.kind as AccessEntry<R>['kind'], id: o.id, role: given }))}
               />
               <span className="field__hint">{texts.roles}</span>
             </div>

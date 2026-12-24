@@ -100,7 +100,9 @@ describe('orchestrator protocol v1', () => {
       400,
     );
     const bound = await web('PUT', `/api/projects/api/executors/${executorId}`, { executorProjectId: 'acme' });
-    assert.deepEqual(bound.json.project.executors, [{ executorId, executorProjectId: 'acme' }]);
+    assert.deepEqual(bound.json.project.executors, [
+      { executorId, executorProjectId: 'acme', name: 'Ada workstation', online: true, revoked: false, canManage: true },
+    ]);
     assert.equal(bound.json.project.defaultExecutorId, executorId, 'the first executor linked is the default');
     // A checklist written before the task leaves goes with it.
     const list = await web('PUT', '/api/tasks/api-1/checklist', {
@@ -311,7 +313,7 @@ describe('orchestrator protocol v1', () => {
     assert.equal(moved.json.project.defaultExecutorId, otherId);
     assert.equal((await web('PUT', '/api/projects/api/default-executor', { executorId: INSTANCE })).status, 400);
     const removed = await web('DELETE', `/api/projects/api/executors/${otherId}`);
-    assert.deepEqual(removed.json.project.executors, [{ executorId, executorProjectId: 'acme' }]);
+    assert.deepEqual(removed.json.project.executors.map((l: any) => l.executorId), [executorId]);
     assert.equal(removed.json.project.defaultExecutorId, executorId);
     assert.equal((await web('DELETE', `/api/projects/api/executors/${otherId}`)).status, 404);
     // Its task keeps its executor and the project it lives in there.

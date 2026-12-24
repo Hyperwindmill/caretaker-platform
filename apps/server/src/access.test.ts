@@ -174,6 +174,8 @@ describe('users, groups and project access', () => {
       ['POST', '/tasks/open-1/links', { relation: 'relates_to', key: 'secret-1' }],
       ['GET', '/people?project=secret'],
       ['GET', '/people?task=secret-1'],
+      ['GET', '/people/search?project=secret'],
+      ['GET', '/people/search?task=secret-1'],
     ] as const) {
       assert.equal((await as('Carla', method, path, body)).status, 404, `${method} ${path}`);
     }
@@ -184,6 +186,8 @@ describe('users, groups and project access', () => {
 
   it('assigns and mentions only who sees the project', async () => {
     assert.deepEqual(names((await as('Bruno', 'GET', '/people?project=secret')).json.people), ['Ada', 'Bruno']);
+    assert.deepEqual(names((await as('Bruno', 'GET', '/people/search?task=secret-1')).json.people), ['Ada', 'Bruno']);
+    assert.deepEqual(names((await as('Bruno', 'GET', '/people/search?project=secret&q=bru')).json.people), ['Bruno']);
     assert.deepEqual(names((await as('Bruno', 'GET', '/people?task=open-1')).json.people), ['Ada', 'Bruno', 'Carla', 'Dino']);
     assert.equal((await as('Bruno', 'PATCH', '/tasks/secret-1', { assigneeUserId: ids.Carla })).status, 400);
     const said = await as('Bruno', 'POST', '/tasks/secret-1/messages', { content: '@Carla @Ada look' });

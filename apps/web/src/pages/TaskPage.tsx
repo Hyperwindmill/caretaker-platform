@@ -6,6 +6,7 @@ import { api, type ChecklistItem, type Priority, type Quote, type Task, type Tas
 import { Markdown, QuoteBlock, SourceState, SourceTag, StatusBadge } from '../components/bits';
 import { Composer } from '../components/Composer';
 import { MilestoneField } from '../components/Milestones';
+import { AssigneeField } from '../components/PersonMenu';
 import { TaskLinks } from '../components/TaskLinks';
 import { TaskTextFields } from '../components/TaskTextFields';
 import { lineDiff } from '../diff';
@@ -25,7 +26,6 @@ export function TaskPage() {
     queryFn: () => api.messages(key),
     refetchInterval: refreshEvery(task.data),
   });
-  const executors = useQuery({ queryKey: ['executors'], queryFn: api.executors });
   const project = useQuery({
     queryKey: ['project', task.data?.projectSlug],
     queryFn: () => api.project(task.data!.projectSlug),
@@ -75,8 +75,8 @@ export function TaskPage() {
   });
 
   const control = useMutation({
-    mutationFn: (action: 'activate' | 'pause' | { status: TaskStatus }) =>
-      action === 'activate' ? api.activate(key, target || undefined) : action === 'pause' ? api.pause(key) : api.setStatus(key, action.status),
+    mutationFn: (action: { activateOn: string | undefined } | 'pause' | { status: TaskStatus }) =>
+      action === 'pause' ? api.pause(key) : 'status' in action ? api.setStatus(key, action.status) : api.activate(key, action.activateOn),
     onSuccess: (t) => {
       qc.setQueryData(['task', key], t);
       void qc.invalidateQueries({ queryKey: ['messages', key] });
@@ -103,9 +103,17 @@ export function TaskPage() {
   // Finished here and open again there: it can start again.
   const openAgain = external && t.status === 'done' && !t.source!.closedAt && !t.source!.missingAt;
   const canActivate = t.executorTaskId ? CAN_ACTIVATE.includes(t.status) || openAgain : manual && t.status !== 'done';
-  // A task not created on an executor yet can go to any of its project's executors.
-  const choices = !t.executorTaskId && canActivate ? (project.data?.executors ?? []) : [];
-  const preselected = t.executorId ?? project.data?.defaultExecutorId ?? '';
+  // A task not created on an executor yet can go to any of its project's executors that the person manages.
+  const targets = !t.executorTaskId && canActivate ? (project.data?.executors ?? []) : [];
+  const choices = targets.filter((l) => l.canManage);
+  const preset = t.executorId ?? project.data?.defaultExecutorId;
+  const chosen =
+    choices.find((l) => l.executorId === target) ??
+    choices.find((l) => l.executorId === preset) ??
+    (choices.length === 1 ? choices[0] : undefined);
+  // The executors are other people's: starting or resuming is up to them and the administrators.
+  const notYours = t.executorTaskId ? !t.managesExecutor : targets.length > 0 && choices.length === 0;
+  const theirs = t.executorTaskId ? (t.executorName ?? 'its executor') : targets.map((l) => l.name).join(', ');
   const comment = (
     <div ref={composer}>
       <Composer
@@ -119,7 +127,6 @@ export function TaskPage() {
       />
     </div>
   );
-  const executorName = (id: string) => executors.data?.find((e) => e.id === id)?.name ?? 'Executor';
 
   return (
     <>
@@ -139,13 +146,13 @@ export function TaskPage() {
               className="select select--inline"
               aria-label="Executor"
               title="The executor the task is sent to. It stays there."
-              value={target || preselected}
+              value={chosen?.executorId ?? ''}
               onChange={(e) => setTarget(e.target.value)}
             >
-              {!preselected && <option value="">Choose an executor…</option>}
+              {!chosen && <option value="">Choose an executor…</option>}
               {choices.map((l) => (
                 <option key={l.executorId} value={l.executorId}>
-                  {executorName(l.executorId)} / {l.executorProjectId}
+                  {l.name} / {l.executorProjectId}
                   {l.executorId === project.data?.defaultExecutorId ? ' (default)' : ''}
                 </option>
               ))}
@@ -154,14 +161,16 @@ export function TaskPage() {
           {canActivate && (
             <button
               className="btn btn--primary"
-              onClick={() => control.mutate('activate')}
-              disabled={control.isPending || (choices.length > 1 && !(target || preselected))}
+              onClick={() => control.mutate({ activateOn: chosen?.executorId })}
+              disabled={control.isPending || notYours || (choices.length > 1 && !chosen)}
               title={
-                t.executorTaskId
-                  ? `Resume the task on ${t.executorName ?? 'its executor'}`
-                  : choices.length === 1
-                    ? `Send the task to ${executorName(choices[0].executorId)}`
-                    : 'Send the task to the chosen executor'
+                notYours
+                  ? `Only who connected ${theirs}, or an administrator, can ${t.executorTaskId ? 'resume' : 'start'} it`
+                  : t.executorTaskId
+                    ? `Resume the task on ${t.executorName ?? 'its executor'}`
+                    : chosen
+                      ? `Send the task to ${chosen.name}`
+                      : 'Send the task to the chosen executor'
               }
             >
               <Play size={13} /> {t.executorTaskId ? 'Resume' : 'Activate'}
@@ -328,23 +337,13 @@ export function TaskPage() {
 
               <span className="props__key">Assignee</span>
               <span className="props__value">
-                <select
-                  className="select select--inline"
-                  aria-label="Assignee"
-                  value={t.assigneeUserId ?? ''}
-                  onChange={(e) => update.mutate({ assigneeUserId: e.target.value || null })}
-                >
-                  <option value="">Unassigned</option>
-                  {/* Assigned before losing the project, or deactivated since. */}
-                  {t.assigneeUserId && people.data && !people.data.some((p) => p.id === t.assigneeUserId) && (
-                    <option value={t.assigneeUserId}>{t.assigneeUserName} (no access)</option>
-                  )}
-                  {people.data?.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                <AssigneeField
+                  where={{ task: key }}
+                  value={t.assigneeUserId ? { id: t.assigneeUserId, name: t.assigneeUserName ?? '' } : null}
+                  // Assigned before losing the project, or deactivated since.
+                  note={people.data && !people.data.some((p) => p.id === t.assigneeUserId) ? '(no access)' : undefined}
+                  onChange={(p) => update.mutate({ assigneeUserId: p?.id ?? null })}
+                />
               </span>
 
               <span className="props__key">Agent</span>
@@ -407,6 +406,12 @@ export function TaskPage() {
                   </>
                 ) : (
                   <span className="faint">Not started</span>
+                )}
+                {canActivate && notYours && (
+                  <div className="field__hint">
+                    {t.executorTaskId ? 'Resuming it' : `Starting it on ${theirs}`} is up to who connected the executor, or an
+                    administrator.
+                  </div>
                 )}
               </span>
 

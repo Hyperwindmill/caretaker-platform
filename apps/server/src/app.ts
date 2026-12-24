@@ -666,21 +666,21 @@ export function createApp(opts: AppOptions) {
   });
 
   // Who can be assigned and mentioned: in the workspace, or on a project's or a task's (its project's) page.
-  api.get('/people', async (c) => {
+  const whereToLook = z.object({ project: z.string().optional(), task: z.string().optional() });
+  const projectAsked = async (c: Context<Env>, { project, task }: z.infer<typeof whereToLook>) => {
     const ws = c.get('principal').workspaceId;
-    const { project, task } = c.req.query();
-    const projectId = task
-      ? (await getTask(c.get('db'), ws, task)).projectId
-      : project
-        ? (await getProject(c.get('db'), ws, project)).id
-        : undefined;
-    return c.json({ people: await listPeople(c.get('db'), ws, projectId) });
+    if (task) return (await getTask(c.get('db'), ws, task)).projectId;
+    return project ? (await getProject(c.get('db'), ws, project)).id : undefined;
+  };
+  api.get('/people', async (c) => {
+    const projectId = await projectAsked(c, query(c, whereToLook));
+    return c.json({ people: await listPeople(c.get('db'), c.get('principal').workspaceId, projectId) });
   });
-
-  // People to pick from; with a group, who is in it already is marked.
+  // People to pick from, the first that match; with a group, who is in it already is marked.
   api.get('/people/search', async (c) => {
-    const { q, group } = query(c, z.object({ q: z.string().optional(), group: z.uuid().optional() }));
-    return c.json({ people: await findPeople(c.get('db'), c.get('principal'), q, group) });
+    const { q, group, ...where } = query(c, whereToLook.extend({ q: z.string().optional(), group: z.uuid().optional() }));
+    const projectId = await projectAsked(c, where);
+    return c.json({ people: await findPeople(c.get('db'), c.get('principal'), { q, groupId: group, projectId }) });
   });
 
   const listQuery = z.object({ q: z.string().optional(), page: z.coerce.number().int().min(1).max(1_000_000).optional() });

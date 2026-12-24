@@ -1,9 +1,10 @@
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { auditLog, projectAccess, projectExecutors, projects } from '../db/schema.js';
+import { auditLog, executors, projectAccess, projectExecutors, projects } from '../db/schema.js';
 import { canManageProject } from './access.js';
 import type { Principal } from './auth.js';
 import { badRequest, conflict, forbidden, notFound } from './errors.js';
+import { isOnline, managesExecutor } from './executors.js';
 
 export type Project = typeof projects.$inferSelect;
 
@@ -11,6 +12,11 @@ export type Project = typeof projects.$inferSelect;
 export interface ProjectExecutorLink {
   executorId: string;
   executorProjectId: string;
+  name: string;
+  online: boolean;
+  revoked: boolean;
+  /** Whether the person asking manages it: who connected it, or an administrator. */
+  canManage: boolean;
 }
 
 /** What the API shows of a project: the row and its linked executors, oldest first. */
@@ -19,15 +25,23 @@ export type ProjectView = Project & { executors: ProjectExecutorLink[] };
 export async function toProjectViews(db: Db, rows: Project[]): Promise<ProjectView[]> {
   if (rows.length === 0) return [];
   const links = await db
-    .select()
+    .select({ link: projectExecutors, executor: executors, canManage: managesExecutor })
     .from(projectExecutors)
+    .innerJoin(executors, eq(executors.id, projectExecutors.executorId))
     .where(inArray(projectExecutors.projectId, rows.map((p) => p.id)))
     .orderBy(asc(projectExecutors.createdAt));
   return rows.map((p) => ({
     ...p,
     executors: links
-      .filter((l) => l.projectId === p.id)
-      .map((l) => ({ executorId: l.executorId, executorProjectId: l.executorProjectId })),
+      .filter((l) => l.link.projectId === p.id)
+      .map(({ link, executor, canManage }) => ({
+        executorId: link.executorId,
+        executorProjectId: link.executorProjectId,
+        name: executor.name,
+        online: isOnline(executor),
+        revoked: !!executor.revokedAt,
+        canManage,
+      })),
   }));
 }
 

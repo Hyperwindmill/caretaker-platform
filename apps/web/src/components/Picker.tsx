@@ -6,7 +6,8 @@ import { Avatar, GroupAvatar } from './bits';
 import { useSettled } from './Search';
 
 export interface Option {
-  kind: 'user' | 'group';
+  /** A choice is neither, like "Unassigned". */
+  kind: 'user' | 'group' | 'choice';
   id: string;
   name: string;
   /** Tells apart who has the same name. */
@@ -23,6 +24,8 @@ export function Picker<O extends Option>(props: {
   /** What `find` depends on. */
   queryKey: unknown[];
   find: (q: string) => Promise<O[]>;
+  /** Offered first, until something is written. */
+  pinned?: O[];
   /** Why an option cannot be picked, if so. */
   taken: (option: O) => string | null;
   onPick: (option: O) => void;
@@ -43,7 +46,8 @@ export function Picker<O extends Option>(props: {
     gcTime: 0,
     placeholderData: keepPreviousData,
   });
-  const options = found.data ?? [];
+  const pinned = (!q && props.pinned) || [];
+  const options = [...pinned, ...(found.data ?? []).filter((o) => !pinned.some((p) => p.kind === o.kind && p.id === o.id))];
   // What is shown may still be about what was written before: Enter waits.
   const settled = q === text.trim() && !found.isPlaceholderData;
   useEffect(() => setActive(0), [q]);
@@ -106,7 +110,7 @@ export function Picker<O extends Option>(props: {
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => pick(o)}
               >
-                {o.kind === 'group' ? <GroupAvatar /> : <Avatar name={o.name} />}
+                {o.kind === 'group' ? <GroupAvatar /> : o.kind === 'user' ? <Avatar name={o.name} /> : <span className="avatar avatar--none" />}
                 <span className="picker__name">
                   {o.name} {o.detail && <span className="faint">{o.detail}</span>}
                 </span>
