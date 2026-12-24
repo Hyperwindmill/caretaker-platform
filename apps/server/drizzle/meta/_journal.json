@@ -99,6 +99,20 @@
       "when": 1798076719962,
       "tag": "0013_user_email_key",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798077367545,
+      "tag": "0014_boards",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798077368139,
+      "tag": "0015_boards_rls",
+      "breakpoints": true
     }
   ]
 }

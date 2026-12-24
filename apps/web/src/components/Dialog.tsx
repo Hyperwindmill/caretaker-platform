@@ -11,6 +11,7 @@ export function Dialog(props: {
   children: ReactNode;
   /** For a dialog whose changes are saved as they are made. */
   noCancel?: boolean;
+  wide?: boolean;
 }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose();
@@ -25,7 +26,7 @@ export function Dialog(props: {
 
   return (
     <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && props.onClose()}>
-      <form className="dialog" onSubmit={submit} role="dialog" aria-label={props.title}>
+      <form className={`dialog ${props.wide ? 'dialog--wide' : ''}`} onSubmit={submit} role="dialog" aria-label={props.title}>
         <div className="dialog__head">
           {props.title}
           <button type="button" className="btn btn--ghost btn--icon" onClick={props.onClose} aria-label="Close">

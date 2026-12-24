@@ -31,6 +31,7 @@ import {
   TASK_MESSAGE_TYPES,
   TASK_STATUS_VALUES,
   type ChecklistItem,
+  type TaskStatus,
 } from '../protocol/index.js';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
@@ -50,6 +51,8 @@ export const inboxKind = pgEnum('inbox_kind', ['quote', 'mention', 'assigned', '
 export const projectVisibility = pgEnum('project_visibility', ['workspace', 'private']);
 /** A manager also decides who sees the project. */
 export const projectRole = pgEnum('project_role', ['member', 'manager']);
+/** What a board is shared for: an editor also changes it and decides who sees it. */
+export const boardRole = pgEnum('board_role', ['viewer', 'editor']);
 export const envelopeState = pgEnum('envelope_state', ['queued', 'offered', 'done']);
 
 // --- Tenancy and people ---------------------------------------------------
@@ -474,6 +477,85 @@ export const inboxItems = pgTable(
     uniqueIndex('inbox_items_user_message_idx').on(t.userId, t.messageId),
     index('inbox_items_user_idx').on(t.workspaceId, t.userId, t.createdAt),
     index('inbox_items_message_idx').on(t.messageId),
+  ],
+);
+
+// --- Boards ----------------------------------------------------------------
+
+/** One or more statuses shown together. A card dropped in the column takes the first. */
+export interface BoardColumn {
+  name: string;
+  statuses: TaskStatus[];
+}
+
+/**
+ * A kanban board: a view of tasks by status, that holds no tasks of its own.
+ * Sharing it gives no access to projects: each person finds in it only the
+ * tasks they see anyway.
+ */
+export const boards = pgTable(
+  'boards',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    columns: jsonb('columns').$type<BoardColumn[]>().notNull(),
+    /** Every project the person looking sees; otherwise those in `board_projects`. */
+    allProjects: boolean('all_projects').notNull().default(true),
+    /** Only tasks with at least one of these labels; empty for all. */
+    labels: text('labels').array().notNull().default(sql`'{}'::text[]`),
+    /** Private: only the people and groups in `board_access`, and the administrators. */
+    visibility: projectVisibility('visibility').notNull().default('private'),
+    createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('boards_workspace_idx').on(t.workspaceId)],
+);
+
+export const boardProjects = pgTable(
+  'board_projects',
+  {
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    boardId: uuid('board_id')
+      .notNull()
+      .references(() => boards.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+  },
+  (t) => [primaryKey({ columns: [t.boardId, t.projectId] }), index('board_projects_project_idx').on(t.projectId)],
+);
+
+/** Who sees a private board, and who changes any board: a person or a group per row. */
+export const boardAccess = pgTable(
+  'board_access',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    boardId: uuid('board_id')
+      .notNull()
+      .references(() => boards.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id'),
+    groupId: uuid('group_id').references(() => groups.id, { onDelete: 'cascade' }),
+    role: boardRole('role').notNull().default('viewer'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('board_access_user_idx').on(t.boardId, t.userId),
+    uniqueIndex('board_access_group_idx').on(t.boardId, t.groupId),
+    foreignKey({
+      name: 'board_access_member_fk',
+      columns: [t.workspaceId, t.userId],
+      foreignColumns: [members.workspaceId, members.userId],
+    }).onDelete('cascade'),
+    check('board_access_one_subject', sql`num_nonnulls(${t.userId}, ${t.groupId}) = 1`),
   ],
 );
 

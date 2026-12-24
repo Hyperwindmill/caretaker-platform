@@ -94,6 +94,15 @@ pnpm workspace, Node 26, TypeScript, ESM.
   API. The one exception: while a task has not been sent to an executor
   (`executorId` null), a person sets its status by hand
   (`setTaskStatus`, `PUT /api/tasks/:key/status`, MCP `task_set_status`) and its checklist (`setTaskChecklist`, `PUT /api/tasks/:key/checklist`, MCP `task_set_checklist`); the checklist goes to the executor in the create request.
+- **A board is a view of tasks, never a way to them** (`boards`,
+  `services/boards.ts`, `drizzle/0015`). Its columns group the fixed
+  statuses, each in one column at most, and a dropped card takes the column's
+  first. It is private to its creator until shared with people, groups
+  (`board_access`: `viewer` or `editor`) or the workspace; administrators see
+  them all. Its cards come from `tasks` under the viewer's own visibility, so
+  sharing opens no private project. Moving a card is the task's own change
+  and follows the rule above: `apps/web/src/board.ts` says what a drop does
+  (status by hand, or pause and resume on an executor) or why it cannot.
 - **Task links are the tracker's own** (`task_links`, `services/links.ts`):
   `depends_on` and `relates_to`, at most one link per pair, no dependency
   loops. They are information only: they never gate or trigger an activation

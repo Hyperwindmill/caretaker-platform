@@ -7,6 +7,8 @@ import { InboxPage } from './pages/InboxPage';
 import { TasksPage } from './pages/TasksPage';
 import { TaskPage } from './pages/TaskPage';
 import { NewTaskPage } from './pages/NewTaskPage';
+import { BoardsPage } from './pages/BoardsPage';
+import { BoardPage } from './pages/BoardPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { ExecutorsPage } from './pages/ExecutorsPage';
 import { TokensPage } from './pages/TokensPage';
@@ -36,6 +38,8 @@ export function App() {
         <Route path="/tasks" element={<TasksPage />} />
         <Route path="/tasks/new" element={<NewTaskPage />} />
         <Route path="/tasks/:key" element={<TaskPage />} />
+        <Route path="/boards" element={<BoardsPage />} />
+        <Route path="/boards/:id" element={<BoardPage />} />
         <Route path="/projects" element={<ProjectsPage />} />
         <Route path="/projects/:slug" element={<TasksPage />} />
         <Route path="/users" element={<UsersPage user={me.data.user} />} />

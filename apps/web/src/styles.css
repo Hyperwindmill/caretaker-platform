@@ -1769,3 +1769,268 @@ span.users__role {
   background: var(--surface-3);
   color: var(--accent-cyan);
 }
+
+/* --- Boards ---------------------------------------------------------------- */
+
+.dialog--wide {
+  width: min(760px, calc(100vw - 32px));
+  max-height: 84vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.dialog--wide .dialog__body {
+  overflow-y: auto;
+}
+
+.boards__others {
+  margin: 28px 0 10px;
+}
+
+.boards__who {
+  display: flex;
+  margin-left: auto;
+}
+
+.board {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 12px;
+  padding: 16px 24px;
+  overflow-x: auto;
+}
+
+.board__search {
+  width: 190px;
+}
+
+.board__error {
+  padding: 10px 24px 0;
+  margin: 0;
+}
+
+.board__elsewhere {
+  margin: 0;
+  padding: 0 24px 12px;
+  font-size: 12px;
+}
+
+.board__column {
+  position: relative;
+  flex: 1 0 208px;
+  min-width: 0;
+  max-width: 380px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.board__column--open {
+  border-color: oklch(0.78 0.16 200 / 0.45);
+}
+
+.board__column--over {
+  border-color: var(--accent-cyan);
+  background: var(--accent-cyan-soft);
+}
+
+.board__head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 11px 14px;
+  font-weight: 600;
+}
+
+.board__name {
+  margin-left: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board__count {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.board__cards {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 8px 10px;
+}
+
+.board__more {
+  margin: 4px 6px;
+  font-size: 12px;
+}
+
+/* What a card held in the air would do here, over the foot of the column. */
+.board__drop {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 28px 12px 14px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-cyan);
+  background: linear-gradient(transparent, var(--surface) 45%);
+  pointer-events: none;
+}
+
+.board__drop--no {
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  background: oklch(0.2 0.003 285 / 0.82);
+}
+
+.task-card {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  cursor: grab;
+  user-select: none;
+}
+
+.task-card:hover {
+  border-color: var(--border-strong);
+}
+
+.task-card--stuck {
+  cursor: default;
+}
+
+.task-card--held {
+  opacity: 0.45;
+}
+
+.task-card__top,
+.task-card__foot,
+.task-card__who,
+.task-card__executor {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.task-card__move {
+  margin-left: auto;
+  width: 66px;
+  padding: 1px 2px;
+  font: inherit;
+  font-size: 11px;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  opacity: 0;
+  cursor: pointer;
+}
+
+.task-card:hover .task-card__move,
+.task-card__move:focus-visible {
+  opacity: 1;
+  border-color: var(--border-strong);
+}
+
+@media (hover: none) {
+  .task-card__move {
+    opacity: 1;
+  }
+}
+
+.task-card__title {
+  color: var(--text);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.task-card__reason,
+.task-card__asked {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.task-card__asked {
+  color: var(--accent-cyan);
+}
+
+.task-card__foot {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 11px;
+  min-height: 26px;
+}
+
+.task-card__foot .progress__bar {
+  flex: none;
+  width: 48px;
+}
+
+.task-card__executor {
+  gap: 4px;
+  color: var(--text-muted);
+}
+
+.task-card__who {
+  margin-left: auto;
+}
+
+.board-edit__projects {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 130px;
+  overflow-y: auto;
+}
+
+.board-edit__column {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.board-edit__name,
+.board-edit__statuses,
+.board-edit__drop,
+.board-edit__foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.board-edit__statuses {
+  flex-wrap: wrap;
+}
+
+.board-edit__drop {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.board-edit__foot {
+  gap: 10px;
+  margin-top: 4px;
+}

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { api, type Group, type User } from '../api';
 import { Dialog } from '../components/Dialog';
 
-/** Groups of people given access to projects together. Administrators change them. */
+/** Groups of people given access to projects and boards together. Administrators change them. */
 export function GroupsPage({ user }: { user: User }) {
   const qc = useQueryClient();
   const admin = user.role === 'admin';
@@ -32,14 +32,14 @@ export function GroupsPage({ user }: { user: User }) {
       </header>
       <div className="content content--padded">
         <p className="muted" style={{ marginTop: 0, maxWidth: 720 }}>
-          A group gives several people access to a private project at once: add it from the project's page.
+          A group gives several people access to a private project or a board at once: add it from there.
           {!admin && ' Administrators manage groups.'}
         </p>
         {(change.error ?? groups.error) && <div className="form-error">{(change.error ?? groups.error)!.message}</div>}
         {groups.data?.length === 0 ? (
           <div className="empty">
             <div className="empty__title">No groups yet</div>
-            Projects can also be opened to people one by one.
+            Projects and boards can also be shared with people one by one.
           </div>
         ) : (
           <div className="list">
@@ -99,7 +99,7 @@ export function GroupsPage({ user }: { user: User }) {
                         aria-label={`Delete ${g.name}`}
                         disabled={change.isPending}
                         onClick={() =>
-                          confirm(`Delete ${g.name}? Its people lose the projects they see only through it.`) &&
+                          confirm(`Delete ${g.name}? Its people lose the projects and boards they see only through it.`) &&
                           change.mutate(() => api.deleteGroup(g.id))
                         }
                       >
