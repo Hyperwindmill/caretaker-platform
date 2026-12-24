@@ -2,7 +2,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from 'drizzle-orm';
 import { inWorkspace, type Db } from './client.js';
-import { boardAccess, boardProjects, boards, connectors, connectorSecrets, executors, groupMembers, groups, inboxItems, members, milestones, projectAccess, projectExecutors, projects, sessions, taskLinks, taskMessages, tasks, taskSources, users, workspaces } from './schema.js';
+import { boardAccess, boardProjects, boards, connectors, connectorSecrets, executors, groupMembers, groups, inboxItems, members, milestones, projectAccess, projectExecutors, projects, savedSearchAccess, savedSearches, sessions, taskLinks, taskMessages, tasks, taskSources, users, workspaces } from './schema.js';
 import { createTestDb } from '../test/db.js';
 
 /** Drizzle wraps the driver error: match on the Postgres message underneath. */
@@ -230,6 +230,22 @@ describe('row-level security', () => {
     assert.deepEqual(await seen(wsA, null), [0, 0, 0]);
     await assert.rejects(
       inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.insert(boards).values({ workspaceId: wsB, name: 'x', columns: [] })),
+      pgError(/row-level security/),
+    );
+  });
+
+  it('hides a private saved search', async () => {
+    const [zed] = await db.select().from(users).where(sql`name = 'Zed'`);
+    const [search] = await db.insert(savedSearches).values({ workspaceId: wsB, name: 'Mine', query: 'x' }).returning();
+    const seen = (workspaceId: string, userId: string | null) =>
+      inWorkspace(db, { workspaceId, userId }, async (tx) => (await tx.select().from(savedSearches)).length);
+    assert.equal(await seen(wsB, zed.id), 0);
+    await db.insert(savedSearchAccess).values({ workspaceId: wsB, searchId: search.id, userId: zed.id });
+    assert.equal(await seen(wsB, zed.id), 1);
+    assert.equal(await seen(wsA, null), 0);
+    assert.equal((await inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.select().from(savedSearchAccess))).length, 0);
+    await assert.rejects(
+      inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.insert(savedSearches).values({ workspaceId: wsB, name: 'x', query: 'x' })),
       pgError(/row-level security/),
     );
   });

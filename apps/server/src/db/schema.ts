@@ -53,8 +53,9 @@ export const projectVisibility = pgEnum('project_visibility', ['workspace', 'pri
 /** A manager also decides who sees the project. */
 export const projectRole = pgEnum('project_role', ['member', 'manager']);
 export const connectorType = pgEnum('connector_type', ['youtrack']);
-/** What a board is shared for: an editor also changes it and decides who sees it. */
+/** What a board or a saved search is shared for: an editor also changes it and decides who sees it. */
 export const boardRole = pgEnum('board_role', ['viewer', 'editor']);
+export const searchSort = pgEnum('search_sort', ['relevance', 'updated']);
 export const envelopeState = pgEnum('envelope_state', ['queued', 'offered', 'done']);
 
 // --- Tenancy and people ---------------------------------------------------
@@ -542,6 +543,8 @@ export const boards = pgTable(
     allProjects: boolean('all_projects').notNull().default(true),
     /** Only tasks with at least one of these labels; empty for all. */
     labels: text('labels').array().notNull().default(sql`'{}'::text[]`),
+    /** Its draft tasks that this search finds wait in the backlog, off the columns. */
+    backlogSearchId: uuid('backlog_search_id').references((): AnyPgColumn => savedSearches.id, { onDelete: 'set null' }),
     /** Private: only the people and groups in `board_access`, and the administrators. */
     visibility: projectVisibility('visibility').notNull().default('private'),
     createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
@@ -592,6 +595,56 @@ export const boardAccess = pgTable(
       foreignColumns: [members.workspaceId, members.userId],
     }).onDelete('cascade'),
     check('board_access_one_subject', sql`num_nonnulls(${t.userId}, ${t.groupId}) = 1`),
+  ],
+);
+
+// --- Saved searches ---------------------------------------------------------
+
+export const savedSearches = pgTable(
+  'saved_searches',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    /** As written, filters included: read again at each opening, for the person opening it. */
+    query: text('query').notNull(),
+    sort: searchSort('sort').notNull().default('relevance'),
+    includeArchived: boolean('include_archived').notNull().default(false),
+    /** Private: only the people and groups in `saved_search_access`, and the administrators. */
+    visibility: projectVisibility('visibility').notNull().default('private'),
+    createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('saved_searches_workspace_idx').on(t.workspaceId)],
+);
+
+export const savedSearchAccess = pgTable(
+  'saved_search_access',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    searchId: uuid('search_id')
+      .notNull()
+      .references(() => savedSearches.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id'),
+    groupId: uuid('group_id').references(() => groups.id, { onDelete: 'cascade' }),
+    role: boardRole('role').notNull().default('viewer'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('saved_search_access_user_idx').on(t.searchId, t.userId),
+    uniqueIndex('saved_search_access_group_idx').on(t.searchId, t.groupId),
+    foreignKey({
+      name: 'saved_search_access_member_fk',
+      columns: [t.workspaceId, t.userId],
+      foreignColumns: [members.workspaceId, members.userId],
+    }).onDelete('cascade'),
+    check('saved_search_access_one_subject', sql`num_nonnulls(${t.userId}, ${t.groupId}) = 1`),
   ],
 );
 

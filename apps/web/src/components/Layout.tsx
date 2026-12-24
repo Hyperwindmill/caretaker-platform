@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Bot, FolderKanban, Inbox, KeyRound, ListTodo, Lock, LogOut, Plug, Plus, Search, Server, SquareKanban, User as UserIcon, Users } from 'lucide-react';
+import { Bookmark, Bot, FolderKanban, Inbox, KeyRound, ListTodo, Lock, LogOut, Plug, Plus, Search, Server, SquareKanban, User as UserIcon, Users } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink } from 'react-router';
 import { api, type User } from '../api';
@@ -18,6 +18,8 @@ export function Layout({ user, children }: { user: User; children: ReactNode }) 
   const boards = useQuery({ queryKey: ['boards'], queryFn: api.boards });
   // An administrator sees every board: here, only those meant for them.
   const ownBoards = boards.data?.filter((b) => b.shared) ?? [];
+  const saved = useQuery({ queryKey: ['searches'], queryFn: api.savedSearches });
+  const ownSearches = saved.data?.filter((s) => s.shared) ?? [];
   const waiting = useQuery({ queryKey: ['inbox', 'count'], queryFn: api.inboxCount, refetchInterval: 30_000 });
   const [creating, setCreating] = useState<'project' | 'board' | null>(null);
 
@@ -77,6 +79,19 @@ export function Layout({ user, children }: { user: User; children: ReactNode }) 
             {ownBoards.map((b) => (
               <NavLink key={b.id} to={`/boards/${b.id}`} className="nav-link">
                 <span className="nav-link__dot" /> {b.name}
+              </NavLink>
+            ))}
+          </div>
+        )}
+
+        {ownSearches.length > 0 && (
+          <div className="sidebar__section">
+            <div className="sidebar__label">
+              <span className="section-label">Searches</span>
+            </div>
+            {ownSearches.map((s) => (
+              <NavLink key={s.id} to={`/searches/${s.id}`} className="nav-link">
+                <Bookmark size={12} className="faint" /> {s.name}
               </NavLink>
             ))}
           </div>

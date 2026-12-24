@@ -131,6 +131,14 @@ pnpm workspace, Node 26, TypeScript, ESM.
   address (`useAddressSearch`) and is the only state: menus rewrite it with
   `withFilter`. A new filter goes in both `FILTERS` (server and
   `apps/web/src/search.ts`).
+- **A saved search is only its text** (`saved_searches`,
+  `services/saved_searches.ts`, `drizzle/0022`), run as whoever opens it. It is
+  shared like a board (`saved_search_access`) and has no snapshot of ids or
+  results. A board's backlog (`boards.backlogSearchId`) is its **draft** tasks
+  that the search finds, kept off the columns; a task begun is always in its
+  column. Who sees the board sees that search, by policy, so a private one is
+  linked only by its editors. A search that stopped working (a name changed)
+  empties the backlog and says so, never breaks the board.
 - **A board is a view of tasks, never a way to them** (`boards`,
   `services/boards.ts`, `drizzle/0017`). Its columns group the fixed
   statuses, each in one column at most, and a dropped card takes the column's

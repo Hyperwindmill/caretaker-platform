@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { FolderKanban, Search, SquareKanban } from 'lucide-react';
+import { Bookmark, FolderKanban, Search, SquareKanban } from 'lucide-react';
 import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, type SearchMatch, type Segment } from '../api';
@@ -41,20 +41,25 @@ function useSuggestions(text: string, enabled: boolean): Suggestions {
   return enabled ? suggest(text, options.data ?? {}) : { unfinished: false, items: [] };
 }
 
-/** The search in the page's address (?q=): it survives a reload, and can be shared. */
-export function useAddressSearch() {
+/**
+ * The search in the page's address (?q=): it survives a reload, and can be
+ * shared. `base` is what the page shows with nothing there, as a saved search
+ * does: only what differs from it is written.
+ */
+export function useAddressSearch(base: Record<string, string> = {}) {
   const [params, setParams] = useSearchParams();
+  const get = (name: string) => params.get(name) ?? base[name] ?? '';
   const set = (name: string, value: string) =>
     setParams(
       (cur) => {
         const next = new URLSearchParams(cur);
-        if (value) next.set(name, value);
-        else next.delete(name);
+        if (value === (base[name] ?? '')) next.delete(name);
+        else next.set(name, value);
         return next;
       },
       { replace: true },
     );
-  return { q: params.get('q') ?? '', setQ: (q: string) => set('q', q), params, set };
+  return { q: get('q'), setQ: (q: string) => set('q', q), get, set };
 }
 
 /** The box that searches a page, suggesting filters. `q` is what the page shows; it changes once the writing pauses. */
@@ -181,7 +186,7 @@ export function FilterSelect(props: {
 const RESULTS = 8;
 const PLACES = 5;
 
-/** Search from anywhere (Ctrl+K): tasks as one types, and the projects and boards to go to. */
+/** Search from anywhere (Ctrl+K): tasks as one types, and the projects, boards and saved searches to go to. */
 export function SearchPalette({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const [text, setText] = useState('');
@@ -200,6 +205,7 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
   });
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const boards = useQuery({ queryKey: ['boards'], queryFn: api.boards });
+  const saved = useQuery({ queryKey: ['searches'], queryFn: api.savedSearches });
 
   const asking = typed.length > 1 && !unfinished;
   const settled = !asking || (typed === q && !search.isPlaceholderData && !search.isPending);
@@ -207,6 +213,7 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
   const places = [
     ...(projects.data ?? []).map((p) => ({ id: p.id, to: `/projects/${p.slug}`, name: p.name, icon: <FolderKanban size={14} /> })),
     ...(boards.data ?? []).map((b) => ({ id: b.id, to: `/boards/${b.id}`, name: b.name, icon: <SquareKanban size={14} /> })),
+    ...(saved.data ?? []).map((s) => ({ id: s.id, to: `/searches/${s.id}`, name: s.name, icon: <Bookmark size={14} /> })),
   ]
     .map((p) => ({ ...p, marked: markName(p.name, typed) }))
     .filter((p) => p.marked)

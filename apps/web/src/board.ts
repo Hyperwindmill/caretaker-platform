@@ -1,4 +1,4 @@
-import type { Task, TaskStatus } from './api';
+import type { BoardCards, Task, TaskStatus } from './api';
 import { isActiveLike } from './format';
 
 /** What dropping a card in a column does, or why it cannot be done. */
@@ -23,6 +23,33 @@ export function moveTo(task: Card, statuses: TaskStatus[]): Move {
   }
   if (statuses.includes('active') || statuses.includes('planning')) return { to: 'resume' };
   return { to: null, why: `${executor} sets its status: you can only resume it` };
+}
+
+/** A place for cards on a board: a column, or the backlog before them. */
+export type Lane = BoardCards['columns'][number] & { backlog?: { error?: string } };
+
+/** The backlog, when the board has one, and then the columns. */
+export const lanesOf = ({ backlog, columns }: BoardCards): Lane[] =>
+  backlog ? [{ name: 'Backlog', statuses: ['draft'], total: backlog.total, tasks: backlog.tasks, backlog: { error: backlog.error } }, ...columns] : columns;
+
+/** The cards with one put on top of its new lane, until the server answers. */
+export function place(cards: BoardCards, task: Task, lane: number): BoardCards {
+  const lanes = lanesOf(cards).map((l, i) => {
+    const rest = l.tasks.filter((t) => t.id !== task.id);
+    const here = i === lane;
+    return { ...l, tasks: here ? [task, ...rest] : rest, total: l.total - (l.tasks.length - rest.length) + (here ? 1 : 0) };
+  });
+  if (!cards.backlog) return { ...cards, columns: lanes };
+  const [first, ...columns] = lanes;
+  return { ...cards, backlog: { ...cards.backlog, tasks: first!.tasks, total: first!.total }, columns };
+}
+
+/** What dropping a card in a lane does. Between the backlog and a column of drafts the search decides, not the drop. */
+export function moveToLane(task: Task, lane: Lane): Move {
+  if (task.status === 'draft' && lane.statuses.includes('draft') && !lane.tasks.some((t) => t.id === task.id)) {
+    return { to: null, why: lane.backlog ? 'Only what its search finds is here' : 'In the backlog while its search finds it' };
+  }
+  return moveTo(task, lane.statuses);
 }
 
 /** Why a card cannot leave its place on this board; undefined when it can. */

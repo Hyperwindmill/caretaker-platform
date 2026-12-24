@@ -1,9 +1,9 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Globe, Lock, Pencil, Plus, Server, Trash2 } from 'lucide-react';
+import { Bookmark, Globe, Lock, Pencil, Plus, Server, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { api, type Board, type BoardCards, type BoardColumn, type Milestone, type Task } from '../api';
-import { moveTo, stuck, type Move } from '../board';
+import { api, type Board, type BoardCards, type Milestone, type Task } from '../api';
+import { lanesOf, moveToLane, place, stuck, type Lane, type Move } from '../board';
 import { AccessDialog } from '../components/AccessDialog';
 import { Avatar, PriorityLabel, Progress, SourceState, SourceTag, StatusBadge } from '../components/bits';
 import { FilterSelect, MatchLine, SearchBox, useAddressSearch } from '../components/Search';
@@ -78,9 +78,9 @@ function BoardView({ id }: { id: string }) {
   if (board.error) return <div className="empty">{board.error.message}</div>;
   if (!board.data) return null;
   const b = board.data;
-  const columns = cards.data?.columns;
+  const lanes = cards.data && lanesOf(cards.data);
   const send = (task: Task, column: number) => {
-    const action = moveTo(task, columns![column]!.statuses);
+    const action = moveToLane(task, lanes![column]!);
     if (action.to) move.mutate({ task, action, column });
   };
   const newTask = !b.allProjects && b.projects[0] ? `/tasks/new?project=${encodeURIComponent(b.projects[0].slug)}` : '/tasks/new';
@@ -141,12 +141,13 @@ function BoardView({ id }: { id: string }) {
       )}
 
       <div className="board">
-        {columns?.map((c, i) => {
-          const target = dragged && !c.statuses.includes(dragged.status) ? moveTo(dragged, c.statuses) : null;
+        {lanes?.map((c, i) => {
+          const home = !!dragged && c.tasks.some((t) => t.id === dragged.id);
+          const target = dragged && !home ? moveToLane(dragged, c) : null;
           return (
             <section
               key={i}
-              className={`board__column ${target?.to ? 'board__column--open' : ''} ${target?.to && over === i ? 'board__column--over' : ''}`}
+              className={`board__column ${c.backlog ? 'board__column--backlog' : ''} ${target?.to ? 'board__column--open' : ''} ${target?.to && over === i ? 'board__column--over' : ''}`}
               aria-label={c.name}
               onDragOver={(e) => {
                 if (!target?.to) return;
@@ -165,18 +166,29 @@ function BoardView({ id }: { id: string }) {
               }}
             >
               <header className="board__head">
-                {c.statuses.map((s) => (
-                  <span key={s} className="filter-chip__dot" title={s} style={{ background: STATUS_COLORS[s] }} />
-                ))}
+                {!c.backlog &&
+                  c.statuses.map((s) => (
+                    <span key={s} className="filter-chip__dot" title={s} style={{ background: STATUS_COLORS[s] }} />
+                  ))}
                 <span className="board__name">{c.name}</span>
+                {c.backlog && b.backlog && (
+                  <Link className="board__source" to={`/searches/${b.backlog.id}`} title={`From the saved search: ${b.backlog.query}`}>
+                    <Bookmark size={11} /> {b.backlog.name}
+                  </Link>
+                )}
                 <span className="board__count">{c.total}</span>
               </header>
               <div className="board__cards">
+                {c.backlog?.error && (
+                  <p className="board__more" role="alert">
+                    Its search no longer works, so the drafts are in the columns. {c.backlog.error}
+                  </p>
+                )}
                 {c.tasks.map((t) => (
                   <Card
                     key={t.id}
                     task={t}
-                    columns={columns}
+                    lanes={lanes}
                     milestone={t.milestoneId ? milestoneOf.get(t.milestoneId) : undefined}
                     showStatus={c.statuses.length > 1}
                     asked={asked[t.key]?.status === t.status ? asked[t.key]!.what : undefined}
@@ -218,22 +230,9 @@ function dropText(move: Move, task: Task): string {
   return `Ask ${task.executorName ?? 'the executor'} to ${move.to}`;
 }
 
-/** The cards with one put on top of its new column, until the server answers. */
-function place(cards: BoardCards, task: Task, column: number): BoardCards {
-  return {
-    ...cards,
-    columns: cards.columns.map((c, i) => {
-      const had = c.tasks.some((t) => t.id === task.id);
-      const rest = c.tasks.filter((t) => t.id !== task.id);
-      const tasks = i === column ? [task, ...rest] : rest;
-      return { ...c, tasks, total: c.total - (had ? 1 : 0) + (i === column ? 1 : 0) };
-    }),
-  };
-}
-
 function Card(props: {
   task: Task;
-  columns: BoardColumn[];
+  lanes: Lane[];
   milestone?: Milestone;
   showStatus: boolean;
   asked?: string;
@@ -241,8 +240,8 @@ function Card(props: {
   onHold: (task: Task | null) => void;
   onSend: (task: Task, column: number) => void;
 }) {
-  const { task: t, columns } = props;
-  const why = stuck(t, columns);
+  const { task: t, lanes } = props;
+  const why = stuck(t, lanes);
   return (
     <article
       className={`task-card ${why ? 'task-card--stuck' : ''} ${props.held ? 'task-card--held' : ''}`}
@@ -270,8 +269,8 @@ function Card(props: {
             onChange={(e) => e.target.value && props.onSend(t, Number(e.target.value))}
           >
             <option value="">Move…</option>
-            {columns.map((c, i) => {
-              const m = moveTo(t, c.statuses);
+            {lanes.map((c, i) => {
+              const m = moveToLane(t, c);
               return (
                 <option key={i} value={i} disabled={!m.to}>
                   {c.name}
