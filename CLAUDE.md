@@ -113,6 +113,17 @@ pnpm workspace, Node 26, TypeScript, ESM.
   **External text never reaches an executor without a person**: at activation,
   with `sendNewText` (web only) or by quoting it. `task_sources.sent` is what
   the executor has: anything forwarded starts from there.
+- **Search is Postgres full text** (`drizzle/0020_search.sql`,
+  `services/text_query.ts`, `services/search.ts`). `tasks.search` and
+  `task_messages.search` are generated columns, deliberately not in
+  `schema.ts` so no query carries them: a new field to search goes into their
+  expression in a new migration. Row-level security keeps Postgres from using
+  a text index, so `search_hits` (`SECURITY DEFINER`) returns ids only,
+  hidden projects included: always read those tasks through their policies
+  before counting, ordering or quoting. The same `q` filters lists, boards and
+  MCP (`taskConditions`); each word may be in a different place of the task.
+  An indexed message type must be one of `0000_init.sql`'s: an enum value
+  added later cannot be used in the migration run that adds it.
 - **A board is a view of tasks, never a way to them** (`boards`,
   `services/boards.ts`, `drizzle/0017`). Its columns group the fixed
   statuses, each in one column at most, and a dropped card takes the column's

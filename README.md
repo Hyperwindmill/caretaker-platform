@@ -98,6 +98,24 @@ project: each person finds only the tasks they see anyway.
 Drag a card to change its status. A task that was sent to an executor takes its
 status from there: its card can only ask the executor to pause it or resume it.
 
+## Search
+
+**Ctrl+K** searches from any page: tasks as you type, in their titles, texts,
+checklists, comments, plans and reviews, and the projects and boards to go to.
+A task's key opens it. Ctrl+Enter shows every result, with the places where it
+was found. The box on a list or a board looks the same way inside that page.
+
+Word forms are matched in Italian and English together, accents and case do not
+count; other languages are found word by word. `"In quotes"` finds a phrase,
+`-word` leaves out the tasks that have it. Nobody finds, or sees counted, what
+is in a project they do not see.
+
+Search is Postgres's own, with nothing else to run: it needs the `unaccent`
+extension, which comes with Postgres and is created by the tracker, so its
+database user must own the database or be allowed to create extensions there.
+The first start after the upgrade indexes what is already there: seconds for
+most, about two minutes in a test with 330,000 messages.
+
 ## Milestones
 
 A project can have **milestones**, each with a due date, and a task can belong to

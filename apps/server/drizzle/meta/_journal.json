@@ -141,6 +141,13 @@
       "when": 1798095604856,
       "tag": "0019_connectors_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798095999069,
+      "tag": "0020_search",
+      "breakpoints": true
     }
   ]
 }

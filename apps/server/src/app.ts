@@ -28,7 +28,8 @@ import {
   updateProject,
   type Actor,
 } from './services/projects.js';
-import { createTask, getTask, listMessages, listTasks, parseStatuses, PRIORITIES, setTaskStatus } from './services/tasks.js';
+import { createTask, getTask, listMessages, listTasks, parseStatuses, PRIORITIES, setTaskStatus, type TaskView } from './services/tasks.js';
+import { searchTasks, whyListed } from './services/search.js';
 import { countInbox, getInbox, markRead, setItemRead } from './services/inbox.js';
 import { listPeople } from './services/people.js';
 import { listMembers, MEMBER_ROLES, updateMember } from './services/members.js';
@@ -428,7 +429,9 @@ export function createApp(opts: AppOptions) {
   });
   api.get('/boards/:id/cards', async (c) => {
     const { q, assigneeUserId } = taskQuery(c);
-    return c.json(await getBoardCards(c.get('db'), c.get('principal'), boardId(c), { q, assigneeUserId }));
+    const cards = await getBoardCards(c.get('db'), c.get('principal'), boardId(c), { q, assigneeUserId });
+    const tasks = new Map((await withFound(c, cards.columns.flatMap((col) => col.tasks))).map((t) => [t.id, t]));
+    return c.json({ ...cards, columns: cards.columns.map((col) => ({ ...col, tasks: col.tasks.map((t) => tasks.get(t.id)) })) });
   });
   api.get('/boards/:id/access', async (c) =>
     c.json({ access: await getBoardAccess(c.get('db'), c.get('principal'), boardId(c)) }),
@@ -480,10 +483,16 @@ export function createApp(opts: AppOptions) {
     q: c.req.query('q'),
   });
 
+  /** With a search, each task says where it was found, unless its title does. */
+  const withFound = async (c: Context<Env>, list: TaskView[]) => {
+    const found = await whyListed(c.get('db'), list.map((t) => t.id), c.req.query('q'));
+    return found.size ? list.map((t) => ({ ...t, found: found.get(t.id) ?? null })) : list;
+  };
   api.get('/projects/:slug/tasks', async (c) => {
     const ws = c.get('principal').workspaceId;
     await getProject(c.get('db'), ws, c.req.param('slug'));
-    return c.json({ tasks: await listTasks(c.get('db'), ws, { ...taskQuery(c), projectSlug: c.req.param('slug') }) });
+    const list = await listTasks(c.get('db'), ws, { ...taskQuery(c), projectSlug: c.req.param('slug') });
+    return c.json({ tasks: await withFound(c, list) });
   });
   api.post('/projects/:slug/tasks', async (c) => {
     const task = await createTask(c.get('db'), actor(c), c.req.param('slug'), await body(c, taskCreate));
@@ -491,7 +500,20 @@ export function createApp(opts: AppOptions) {
   });
 
   api.get('/tasks', async (c) =>
-    c.json({ tasks: await listTasks(c.get('db'), c.get('principal').workspaceId, taskQuery(c)) }),
+    c.json({ tasks: await withFound(c, await listTasks(c.get('db'), c.get('principal').workspaceId, taskQuery(c))) }),
+  );
+  // Everywhere the person sees, with the places where it was found.
+  api.get('/search', async (c) =>
+    c.json(
+      await searchTasks(c.get('db'), c.get('principal').workspaceId, {
+        ...taskQuery(c),
+        q: c.req.query('q') ?? '',
+        projectSlug: c.req.query('project') || undefined,
+        sort: c.req.query('sort') === 'updated' ? 'updated' : 'relevance',
+        limit: intParam(c.req.query('limit'), 'limit'),
+        offset: intParam(c.req.query('offset'), 'offset'),
+      }),
+    ),
   );
   api.get('/tasks/:key', async (c) =>
     c.json({ task: await getTask(c.get('db'), c.get('principal').workspaceId, c.req.param('key')) }),

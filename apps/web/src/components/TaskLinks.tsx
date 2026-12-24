@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, type TaskLink, type TaskRelation } from '../api';
+import { useSettled } from './Search';
 import { StatusBadge } from './bits';
 
 const RELATIONS: { value: TaskRelation; label: string }[] = [
@@ -96,16 +97,16 @@ function AddLink(props: {
   const [text, setText] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const q = text.trim();
+  const q = useSettled(text.trim());
   const search = useQuery({
-    queryKey: ['tasks', 'link-search', q],
-    queryFn: () => api.tasks({ q }),
+    // Best matches first, a key typed in full before them; the excluded ones may be among them.
+    queryKey: ['search', { q, limit: MAX_RESULTS + props.exclude.length }],
+    queryFn: () => api.search({ q, limit: MAX_RESULTS + props.exclude.length }),
     enabled: open && q.length > 0,
   });
-  const found = (search.data ?? [])
+  const found = (search.data?.results ?? [])
+    .map((r) => r.task)
     .filter((t) => !props.exclude.includes(t.key))
-    // A key typed in full comes first: "web-1" also matches "web-12".
-    .sort((a, b) => Number(b.key === q.toLowerCase()) - Number(a.key === q.toLowerCase()))
     .slice(0, MAX_RESULTS);
   const showing = open && q.length > 0 && !!search.data;
   const pick = (key: string) => {

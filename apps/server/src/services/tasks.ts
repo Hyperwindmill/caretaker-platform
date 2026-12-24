@@ -10,6 +10,7 @@ import { dropDone, notify, notifyFollowers, type InboxKind } from './notify.js';
 import { getMilestone } from './milestones.js';
 import { findMentions, listPeople } from './people.js';
 import { excerpt } from './text.js';
+import { resolveText, type TextQuery } from './text_query.js';
 import type { ConnectorType } from '../connectors/types.js';
 
 export type Task = typeof tasks.$inferSelect;
@@ -43,7 +44,10 @@ export interface TaskFilter {
   source?: string;
   milestoneId?: string;
   includeArchived?: boolean;
+  /** Words and phrases, or a task's key: see text_query.ts. */
   q?: string;
+  /** These tasks only. */
+  ids?: string[];
   /** Tasks of these projects only. */
   projectIds?: string[];
   /** Tasks with at least one of these labels. */
@@ -165,7 +169,12 @@ async function checkReferences(db: Db, workspaceId: string, projectId: string, i
   }
 }
 
-function taskConditions(workspaceId: string, filter: TaskFilter): SQL | undefined {
+/** This task, by the key written in full, ours or the external tracker's. */
+export const isKey = (key: string): SQL =>
+  sql`(lower(${tasks.key}) = ${key} OR lower(${taskSources.externalKey}) = ${key})`;
+
+/** What a filter asks of `tasks` joined with `projects` and `taskSources`; `text` is its `q`, resolved. */
+export function taskConditions(workspaceId: string, filter: TaskFilter, text: TextQuery | null): SQL | undefined {
   const conds: SQL[] = [eq(tasks.workspaceId, workspaceId)];
   if (filter.projectSlug) conds.push(eq(projects.slug, filter.projectSlug));
   if (filter.status?.length) conds.push(inArray(tasks.status, filter.status));
@@ -173,14 +182,26 @@ function taskConditions(workspaceId: string, filter: TaskFilter): SQL | undefine
   if (filter.assigneeUserId) conds.push(eq(tasks.assigneeUserId, filter.assigneeUserId));
   if (filter.source) conds.push(filter.source === 'none' ? isNull(taskSources.taskId) : eq(taskSources.connectorId, filter.source));
   if (filter.milestoneId) conds.push(eq(tasks.milestoneId, filter.milestoneId));
-  if (!filter.includeArchived) conds.push(eq(tasks.archived, false));
-  if (filter.q?.trim()) {
-    const like = `%${filter.q.trim().replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
-    conds.push(or(ilike(tasks.title, like), ilike(tasks.key, like), ilike(taskSources.externalKey, like))!);
+  // A task asked for by its key is found though archived.
+  const asked = text && isKey(text.key);
+  const unlessAsked = (cond: SQL) => conds.push(asked ? or(cond, asked)! : cond);
+  if (!filter.includeArchived) unlessAsked(eq(tasks.archived, false));
+  if (text) {
+    const like = `%${text.key.replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
+    const ways: SQL[] = [ilike(tasks.title, like)];
+    // Part of a key has a digit in it: a project's name alone is not all its tasks.
+    if (/^\S*\d\S*$/.test(text.key)) ways.push(ilike(tasks.key, like), ilike(taskSources.externalKey, like));
+    const hits = (term: string) => sql`${tasks.id} IN (SELECT h.task_id FROM search_hits(${term}::tsquery) h)`;
+    // Each word may be in a different place: one in the title, one in a comment.
+    if (text.terms.length || text.without.length) {
+      ways.push(and(...text.terms.map(hits), ...text.without.map((t) => sql`NOT ${hits(t)}`))!);
+    }
+    conds.push(or(...ways)!);
   }
+  if (filter.ids) conds.push(inArray(tasks.id, filter.ids));
   if (filter.projectIds) conds.push(inArray(tasks.projectId, filter.projectIds));
   if (filter.labels?.length) conds.push(arrayOverlaps(tasks.labels, filter.labels));
-  if (filter.liveProjects) conds.push(eq(projects.archived, false));
+  if (filter.liveProjects) unlessAsked(eq(projects.archived, false));
   return and(...conds);
 }
 
@@ -191,7 +212,7 @@ export async function countTasks(db: Db, workspaceId: string, filter: TaskFilter
     .from(tasks)
     .innerJoin(projects, eq(projects.id, tasks.projectId))
     .leftJoin(taskSources, eq(taskSources.taskId, tasks.id))
-    .where(taskConditions(workspaceId, filter))
+    .where(taskConditions(workspaceId, filter, await resolveText(db, filter.q)))
     .groupBy(tasks.status);
   return new Map(rows.map((r) => [r.status, r.n]));
 }
@@ -208,7 +229,7 @@ export async function listTasks(db: Db, workspaceId: string, filter: TaskFilter 
     .leftJoin(taskSources, eq(taskSources.taskId, tasks.id))
     .leftJoin(connectors, eq(connectors.id, taskSources.connectorId))
     .leftJoin(milestones, eq(milestones.id, tasks.milestoneId))
-    .where(taskConditions(workspaceId, filter))
+    .where(taskConditions(workspaceId, filter, await resolveText(db, filter.q)))
     .orderBy(...(filter.order === 'priority' ? [desc(tasks.priority), asc(tasks.createdAt)] : [desc(tasks.updatedAt)]))
     .limit(Math.min(filter.limit ?? 500, 500));
   return rows.map(toView);
