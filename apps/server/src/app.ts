@@ -11,6 +11,7 @@ import {
   openSession,
   principalForSession,
   provisionUser,
+  UnverifiedEmailError,
   SESSION_TTL_MS,
   type Principal,
 } from './services/auth.js';
@@ -193,6 +194,7 @@ export function createApp(opts: AppOptions) {
     try {
       userId = await provisionUser(db, result.claims, opts.allowedEmails ?? []);
     } catch (err) {
+      if (err instanceof UnverifiedEmailError) return c.redirect('/login?error=email', 302);
       if (err instanceof ServiceError && err.status === 403) return c.redirect('/login?error=denied', 302);
       throw err;
     }

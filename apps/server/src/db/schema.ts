@@ -62,9 +62,11 @@ export const workspaces = pgTable('workspaces', {
 });
 
 /**
- * People, as the OIDC provider knows them. Identity is issuer + subject,
- * never the email (it can change, or be reused). Email and name are
- * refreshed from the claims at every login. The tracker stores no password.
+ * People, as the OIDC provider knows them. The verified email, whatever its
+ * case, is the key that ties a person to their user when the provider gives
+ * them another subject or is replaced; issuer + subject finds them when the
+ * email changes. Email and name are refreshed from the claims at every login.
+ * The tracker stores no password.
  */
 export const users = pgTable(
   'users',
@@ -73,11 +75,16 @@ export const users = pgTable(
     oidcIssuer: text('oidc_issuer').notNull(),
     oidcSubject: text('oidc_subject').notNull(),
     email: text('email'),
+    /** The provider vouched for the email. One that is not verified ties nobody. */
+    emailVerified: boolean('email_verified').notNull().default(false),
     name: text('name').notNull(),
     lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex('users_oidc_idx').on(t.oidcIssuer, t.oidcSubject)],
+  (t) => [
+    uniqueIndex('users_oidc_idx').on(t.oidcIssuer, t.oidcSubject),
+    uniqueIndex('users_email_idx').on(sql`lower(${t.email})`).where(sql`${t.emailVerified}`),
+  ],
 );
 
 export const members = pgTable(

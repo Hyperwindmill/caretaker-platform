@@ -118,7 +118,10 @@ pnpm workspace, Node 26, TypeScript, ESM.
   executor tokens: SHA-256 only, shown once. No token can mint a token:
   executor and personal tokens are created only from the web UI.
 - **Authentication is generic OIDC** (`openid-client`, code + PKCE). No
-  provider-specific code. Identity is issuer + subject, never email.
+  provider-specific code. The verified email (any case) is the key that ties
+  a person to their user when issuer or subject change; issuer + subject finds
+  them when the email changes (`provisionUser`). An unverified email never
+  links: `OIDC_TRUST_EMAIL` covers providers that send no `email_verified`.
   The first person to sign in administers the workspace.
 - **Custom fields** (`custom_fields`, `task_custom_values`) add to the primary
   task fields and never replace them. Not exposed yet.

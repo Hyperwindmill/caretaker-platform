@@ -34,44 +34,70 @@ function displayName(claims: OidcClaims): string {
   return claims.name?.trim() || claims.preferredUsername?.trim() || claims.email?.trim() || claims.sub;
 }
 
+/** Sign-in refused because the email belongs to someone and the provider does not vouch for it. */
+export class UnverifiedEmailError extends ServiceError {
+  constructor() {
+    super(403, 'This email belongs to a user of this tracker and the identity provider does not say it is verified');
+  }
+}
+
 /**
- * Finds or creates the user behind verified OIDC claims. The very first
- * person to sign in creates the default workspace and administers it; everyone after
- * joins it as a member (single workspace in the MVP interface).
+ * Finds or creates the user behind verified OIDC claims. Issuer + subject
+ * finds who signed in before, also when their email changed; otherwise a
+ * verified email finds the user it belongs to, who takes the new issuer and
+ * subject. An unverified email never opens someone's account: anyone could
+ * have typed it at the provider. The very first person to sign in creates
+ * the default workspace and administers it; everyone after joins it as a
+ * member (single workspace in the MVP interface).
  */
 export async function provisionUser(db: Db, claims: OidcClaims, allowList: string[]): Promise<string> {
-  const [existing] = await db
-    .select()
-    .from(users)
-    .where(and(eq(users.oidcIssuer, claims.iss), eq(users.oidcSubject, claims.sub)));
-  if (existing) {
-    await db
-      .update(users)
-      .set({ email: claims.email ?? existing.email, name: displayName(claims), lastLoginAt: new Date() })
-      .where(eq(users.id, existing.id));
-    const [active] = await db
-      .select({ workspaceId: members.workspaceId })
-      .from(members)
-      .where(and(eq(members.userId, existing.id), isNull(members.deactivatedAt)))
-      .limit(1);
-    if (!active) throw new ServiceError(403, 'This account was deactivated');
-    return existing.id;
-  }
-  if (!isAllowed(claims, allowList)) {
-    throw new ServiceError(403, 'This account is not allowed to sign in to this tracker');
-  }
+  const email = claims.email?.trim() || null;
+  const verified = !!email && !!claims.emailVerified;
   return db.transaction(async (tx) => {
-    // Serialises first logins, so two people cannot both become the first administrator.
+    // One sign-in at a time: two cannot both become the first administrator, or take the same email.
     await tx.execute(sql`select pg_advisory_xact_lock(4242)`);
-    const [user] = await tx
+    const [known] = await tx
+      .select()
+      .from(users)
+      .where(and(eq(users.oidcIssuer, claims.iss), eq(users.oidcSubject, claims.sub)));
+    if (!known && !isAllowed(claims, allowList)) {
+      throw new ServiceError(403, 'This account is not allowed to sign in to this tracker');
+    }
+    const sameEmail = email
+      ? (await tx.select().from(users).where(sql`lower(${users.email}) = lower(${email})`)).filter((u) => u.id !== known?.id)
+      : [];
+    const holder = sameEmail.find((u) => u.emailVerified);
+    if (!known && sameEmail.length && !verified) throw new UnverifiedEmailError();
+
+    const user = known ?? holder;
+    const profile = { name: displayName(claims), lastLoginAt: new Date() };
+    // Whoever only claimed this email loses it to the person it is proven to belong to.
+    if (verified && !holder) {
+      for (const u of sameEmail) await tx.update(users).set({ email: null }).where(eq(users.id, u.id));
+    }
+    if (user) {
+      await tx
+        .update(users)
+        .set({
+          ...profile,
+          oidcIssuer: claims.iss,
+          oidcSubject: claims.sub,
+          // Known by subject with the email of another user: each keeps their own.
+          ...(email && !(known && holder) ? { email, emailVerified: verified } : {}),
+        })
+        .where(eq(users.id, user.id));
+      const [active] = await tx
+        .select({ workspaceId: members.workspaceId })
+        .from(members)
+        .where(and(eq(members.userId, user.id), isNull(members.deactivatedAt)))
+        .limit(1);
+      if (!active) throw new ServiceError(403, 'This account was deactivated');
+      return user.id;
+    }
+
+    const [created] = await tx
       .insert(users)
-      .values({
-        oidcIssuer: claims.iss,
-        oidcSubject: claims.sub,
-        email: claims.email ?? null,
-        name: displayName(claims),
-        lastLoginAt: new Date(),
-      })
+      .values({ ...profile, oidcIssuer: claims.iss, oidcSubject: claims.sub, email, emailVerified: verified })
       .returning();
     let [ws] = await tx.select().from(workspaces).orderBy(asc(workspaces.createdAt)).limit(1);
     let role: 'admin' | 'member' = 'member';
@@ -79,8 +105,8 @@ export async function provisionUser(db: Db, claims: OidcClaims, allowList: strin
       [ws] = await tx.insert(workspaces).values({ name: 'Default', slug: 'default' }).returning();
       role = 'admin';
     }
-    await tx.insert(members).values({ workspaceId: ws.id, userId: user.id, role });
-    return user.id;
+    await tx.insert(members).values({ workspaceId: ws.id, userId: created.id, role });
+    return created.id;
   });
 }
 

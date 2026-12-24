@@ -60,6 +60,7 @@ Any provider works: Keycloak, Authentik, Zitadel, Entra ID, Google, ...
 | `OIDC_DISCOVERY_URL` | Only when the tracker reaches the provider at another address than browsers do. |
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | The client. Without a secret the tracker acts as a public client (PKCE only). |
 | `OIDC_SCOPES` | Default `openid profile email`. |
+| `OIDC_TRUST_EMAIL` | `true` takes emails as verified when the provider sends no `email_verified` claim (Entra ID, for one). Only for a provider where people cannot choose their own email. |
 | `OIDC_ALLOW_HTTP` | `true` allows a plain-http provider. Development only. |
 | `ALLOWED_EMAILS` | Emails or `@domains` allowed in; matched against verified emails only. Empty: anyone the provider lets in. |
 
@@ -75,6 +76,12 @@ A project is open to the whole workspace, or **private**: then only the people
 and groups given access see it, its tasks and anything about them, in the portal
 and through MCP. Whoever creates a project is its **manager** and decides who
 sees it, from the button in the project's header.
+
+A person is recognised by their **verified email**: if your provider gives them
+another id, or you change provider, they find their user, role and tasks again. An
+email the provider does not vouch for never opens an existing account. When
+upgrading a tracker that already has users, have them sign in once before you
+change provider: that is when their email is recorded as verified.
 
 ## Connect caretaker
 

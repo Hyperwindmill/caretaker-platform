@@ -92,6 +92,13 @@
       "when": 1798076262679,
       "tag": "0012_project_access_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798076719962,
+      "tag": "0013_user_email_key",
+      "breakpoints": true
     }
   ]
 }

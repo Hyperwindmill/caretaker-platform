@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router';
 const ERRORS: Record<string, string> = {
   expired: 'The sign-in took too long or was started in another tab. Try again.',
   failed: 'The identity provider did not confirm the sign-in. Try again.',
+  email: 'This email already belongs to a user here, but the identity provider does not say it is verified. Ask your administrator.',
   denied: 'This account is not allowed on this tracker. Ask its administrator.',
 };
 
