@@ -1,16 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Server } from 'lucide-react';
 import { useState } from 'react';
-import { api } from '../api';
+import { api, type User } from '../api';
 import { Dialog } from '../components/Dialog';
+import { ListSearch } from '../components/Paging';
 import { fullTime, relativeTime } from '../format';
 
-export function ExecutorsPage({ publicUrl }: { publicUrl: string }) {
+/** Above this many, the list can be searched. */
+const MANY = 10;
+
+/** The person's own executors; all of them, with who connected each, for an administrator. */
+export function ExecutorsPage({ publicUrl, user }: { publicUrl: string; user: User }) {
+  const admin = user.role === 'admin';
+  const [q, setQ] = useState('');
   const qc = useQueryClient();
   const executors = useQuery({ queryKey: ['executors'], queryFn: api.executors, refetchInterval: 15_000 });
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [created, setCreated] = useState<{ token: string; endpoint: string } | null>(null);
+
+  const wanted = q.trim().toLowerCase();
+  const shown = executors.data?.filter((e) =>
+    [e.name, e.instanceName, admin ? e.createdByName : null].some((v) => v?.toLowerCase().includes(wanted)),
+  );
 
   const create = useMutation({
     mutationFn: () => api.createExecutor(name),
@@ -31,6 +43,9 @@ export function ExecutorsPage({ publicUrl }: { publicUrl: string }) {
       <header className="topbar">
         <h1 className="topbar__title">Executors</h1>
         <div className="topbar__actions">
+          {(executors.data?.length ?? 0) > MANY && (
+            <ListSearch q={q} onSearch={setQ} label={admin ? 'Find by name or person' : 'Find by name'} />
+          )}
           <button className="btn btn--primary" onClick={() => setCreating(true)}>
             <Plus size={14} /> Connect an executor
           </button>
@@ -39,7 +54,10 @@ export function ExecutorsPage({ publicUrl }: { publicUrl: string }) {
       <div className="content content--padded">
         <p className="muted" style={{ marginTop: 0, maxWidth: 720 }}>
           An executor is a caretaker instance (or the caretaker-tasks board) that does the work on its own machine.
-          It connects out to this tracker: nothing here ever reaches into your machines or repositories.
+          It connects out to this tracker: nothing here ever reaches into your machines or repositories.{' '}
+          {admin
+            ? 'As an administrator you see everyone’s.'
+            : 'You see the ones you connected: only you and the administrators can link them, start tasks on them or revoke them.'}
         </p>
         {created && (
           <div className="secret-box">
@@ -60,9 +78,14 @@ export function ExecutorsPage({ publicUrl }: { publicUrl: string }) {
             <div className="empty__title">No executors yet</div>
             Connect one to let agents work on this workspace's tasks.
           </div>
+        ) : shown?.length === 0 ? (
+          <div className="empty">
+            <div className="empty__title">No executor matches</div>
+            Try another name.
+          </div>
         ) : (
           <div className="list">
-            {executors.data?.map((e) => (
+            {shown?.map((e) => (
               <div key={e.id} className="list__row" style={{ opacity: e.revokedAt ? 0.5 : 1 }}>
                 <span className={`status-dot ${e.online ? 'status-dot--online' : ''}`} />
                 <Server size={16} className="faint" />
@@ -84,6 +107,7 @@ export function ExecutorsPage({ publicUrl }: { publicUrl: string }) {
                 </div>
                 <span className="faint" style={{ marginLeft: 'auto', fontSize: 12 }} title={fullTime(e.createdAt)}>
                   created {relativeTime(e.createdAt)}
+                  {admin && ` by ${e.createdByName ?? 'someone unknown'}`}
                 </span>
                 {!e.revokedAt && (
                   <button

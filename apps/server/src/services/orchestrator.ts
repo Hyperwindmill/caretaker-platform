@@ -34,7 +34,8 @@ import type { Actor, ProjectView } from './projects.js';
 import { getProject, getProjectView } from './projects.js';
 import { appendMessage, getTask } from './tasks.js';
 import { notifyFollowers } from './notify.js';
-import { badRequest, conflict, notFound, ServiceError } from './errors.js';
+import { badRequest, conflict, forbidden, notFound, ServiceError } from './errors.js';
+import { managesExecutor } from './executors.js';
 
 export type Executor = typeof executors.$inferSelect;
 
@@ -536,10 +537,22 @@ async function auditProject(tx: Db, actor: Actor, slug: string, action: string, 
   });
 }
 
+/** Whether the person asking connected this executor, or administers the workspace. */
+async function managesIt(tx: Db, executorId: string): Promise<boolean> {
+  const [row] = await tx.select({ ok: managesExecutor }).from(executors).where(eq(executors.id, executorId));
+  return !!row?.ok;
+}
+
+const NOT_YOURS_TO_START =
+  'You can start tasks only on an executor of yours: ask who connected this one, or an administrator';
+const NOT_YOURS = 'This executor is not yours: only who connected it or an administrator can do this';
+
 /**
  * Links an executor to a project, with the project id its tasks go to there,
  * or changes that id. The first executor linked becomes the default; pass
- * `makeDefault` to make this one the default.
+ * `makeDefault` to make this one the default. Administrators link any
+ * executor; anyone else only their own, to a project that has none, and what
+ * someone else's executor holds stays as it is.
  */
 export async function linkExecutor(
   tx: Db,
@@ -550,6 +563,7 @@ export async function linkExecutor(
   const project = await getProject(tx, actor.principal.workspaceId, slug);
   const [ex] = await tx.select().from(executors).where(eq(executors.id, link.executorId));
   if (!ex || ex.revokedAt) throw badRequest('Unknown or revoked executor');
+  if (!(await managesIt(tx, ex.id))) throw forbidden(NOT_YOURS);
   if (!REMOTE_PROJECT_RE.test(link.executorProjectId)) {
     throw badRequest("executorProjectId must be the executor's project id");
   }
@@ -557,6 +571,12 @@ export async function linkExecutor(
     .select()
     .from(projectExecutors)
     .where(and(eq(projectExecutors.projectId, project.id), eq(projectExecutors.executorId, ex.id)));
+  if (!before && actor.principal.role !== 'admin') {
+    // One link at a time on the project: two people cannot both find it empty.
+    await tx.select({ id: projects.id }).from(projects).where(eq(projects.id, project.id)).for('update');
+    const [taken] = await tx.select().from(projectExecutors).where(eq(projectExecutors.projectId, project.id)).limit(1);
+    if (taken) throw forbidden('This project already has an executor: only an administrator can add another');
+  }
   await tx
     .insert(projectExecutors)
     .values({
@@ -570,6 +590,7 @@ export async function linkExecutor(
       set: { executorProjectId: link.executorProjectId },
     });
   const makeDefault = link.makeDefault || !project.defaultExecutorId;
+  if (makeDefault && project.defaultExecutorId && !(await managesIt(tx, project.defaultExecutorId))) throw forbidden(NOT_YOURS);
   if (makeDefault && project.defaultExecutorId !== ex.id) {
     await tx.update(projects).set({ defaultExecutorId: ex.id, updatedAt: new Date() }).where(eq(projects.id, project.id));
   }
@@ -587,9 +608,17 @@ export async function linkExecutor(
 /**
  * Removes an executor from a project. Tasks already sent there stay on it.
  * If it was the default, the oldest remaining link becomes the default.
+ * Administrators remove any executor, anyone else their own.
  */
 export async function unlinkExecutor(tx: Db, actor: Actor, slug: string, executorId: string): Promise<ProjectView> {
   const project = await getProject(tx, actor.principal.workspaceId, slug);
+  const [linked] = await tx
+    .select({ canManage: managesExecutor })
+    .from(projectExecutors)
+    .innerJoin(executors, eq(executors.id, projectExecutors.executorId))
+    .where(and(eq(projectExecutors.projectId, project.id), eq(projectExecutors.executorId, executorId)));
+  if (!linked) throw notFound('Executor link');
+  if (!linked.canManage) throw forbidden(NOT_YOURS);
   const [removed] = await tx
     .delete(projectExecutors)
     .where(and(eq(projectExecutors.projectId, project.id), eq(projectExecutors.executorId, executorId)))
@@ -618,7 +647,10 @@ export async function unlinkExecutor(tx: Db, actor: Actor, slug: string, executo
   return getProjectView(tx, actor.principal.workspaceId, slug);
 }
 
-/** Chooses which linked executor a task goes to when none is named. */
+/**
+ * Chooses which linked executor a task goes to when none is named: for who
+ * is no administrator, only from and to an executor of their own.
+ */
 export async function setDefaultExecutor(
   tx: Db,
   actor: Actor,
@@ -634,6 +666,9 @@ export async function setDefaultExecutor(
     if (!link) throw badRequest('That executor is not linked to this project');
   }
   if (project.defaultExecutorId !== executorId) {
+    for (const id of [project.defaultExecutorId, executorId]) {
+      if (id && !(await managesIt(tx, id))) throw forbidden(NOT_YOURS);
+    }
     await tx.update(projects).set({ defaultExecutorId: executorId, updatedAt: new Date() }).where(eq(projects.id, project.id));
     await auditProject(
       tx,
@@ -651,6 +686,8 @@ export async function setDefaultExecutor(
  * The executor a task that is not there yet goes to, and the project id it
  * uses there: the one named, else the task's earlier choice (a create the
  * executor refused), else the project's default, else its only executor.
+ * Tasks start only on an executor of the person asking, unless they
+ * administer the workspace.
  */
 async function executorFor(tx: Db, task: typeof tasks.$inferSelect, named: string | undefined) {
   const links = await tx
@@ -661,11 +698,13 @@ async function executorFor(tx: Db, task: typeof tasks.$inferSelect, named: strin
     .orderBy(asc(projectExecutors.createdAt));
   if (links.length === 0) throw conflict('This project has no executor yet: link one from the project page');
   const [project] = await tx.select().from(projects).where(eq(projects.id, task.projectId));
-  const wanted =
-    named ?? task.executorId ?? project?.defaultExecutorId ?? (links.length === 1 ? links[0].executor.id : null);
+  const preset = task.executorId ?? project?.defaultExecutorId ?? (links.length === 1 ? links[0].executor.id : null);
+  const wanted = named ?? preset;
   if (!wanted) throw conflict('This project has several executors and no default: choose one');
   const chosen = links.find((l) => l.executor.id === wanted);
   if (!chosen) throw badRequest('That executor is not linked to this project');
+  if (task.executorId && wanted !== task.executorId && !(await managesIt(tx, task.executorId))) throw forbidden(NOT_YOURS);
+  if (!(await managesIt(tx, wanted))) throw forbidden(NOT_YOURS_TO_START);
   if (chosen.executor.revokedAt) throw conflict(`${chosen.executor.name} was revoked`);
   return { executor: chosen.executor, executorProjectId: chosen.link.executorProjectId };
 }
@@ -739,6 +778,8 @@ export async function finishTask(tx: Tx, task: typeof tasks.$inferSelect): Promi
  * executor named or the project's default, and reactivates it afterwards.
  * Once created there, a task stays on that executor (protocol v1: it lives
  * in that executor's store too). The executor decides planning or active.
+ * Both take the executor's owner or an administrator; pausing and commenting
+ * do not.
  */
 export async function activateTask(tx: Db, actor: Actor, key: string, opts: { executorId?: string } = {}) {
   const task = await getTask(tx, actor.principal.workspaceId, key);
@@ -757,6 +798,7 @@ export async function activateTask(tx: Db, actor: Actor, key: string, opts: { ex
       throw conflict(`The task already lives on ${row.name} and stays there`);
     }
     if (row.revokedAt) throw conflict(`${row.name} was revoked`);
+    if (!task.managesExecutor) throw forbidden(NOT_YOURS_TO_START);
     executor = row;
     await enqueueStatus(t, executor, task, 'active');
   } else {

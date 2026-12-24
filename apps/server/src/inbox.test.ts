@@ -126,7 +126,7 @@ describe('inbox', () => {
     for (const who of ['Ada', 'Bruno']) {
       const box = await inbox(who);
       assert.equal(box.count, 1);
-      assert.deepEqual(box.blocked.map((b: any) => [b.key, b.onExecutor]), [['api-1', false]]);
+      assert.deepEqual(box.blocked.map((b: any) => [b.key, b.canResume]), [['api-1', false]]);
     }
     assert.equal((await inbox('Carla')).count, 0, 'she does not follow it');
     await as('Bruno', 'PUT', '/api/tasks/api-1/status', { status: 'active' });
@@ -160,7 +160,7 @@ describe('inbox', () => {
     await clear();
     await sync(remote('blocked', 'Which URL?'), [{ id: 1, role: 'assistant', messageType: 'block', content: 'Which URL?', agentLabel: 'Builder' }]);
     const box = await inbox('Bruno');
-    assert.deepEqual(box.blocked.map((b: any) => [b.key, b.reason, b.executorName, b.onExecutor]), [['api-2', 'Which URL?', 'Box', true]]);
+    assert.deepEqual(box.blocked.map((b: any) => [b.key, b.reason, b.executorName, b.canResume]), [['api-2', 'Which URL?', 'Box', false]], 'the executor is Ada’s: she resumes it');
 
     const timeline = async () => (await as('Bruno', 'GET', '/api/tasks/api-2/messages')).json.messages;
     const block = (await timeline()).find((m: any) => m.type === 'block');

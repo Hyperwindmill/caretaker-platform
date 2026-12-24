@@ -6,9 +6,11 @@ import { api, type Board, type BoardCards, type Milestone, type Task } from '../
 import { lanesOf, moveToLane, place, stuck, type Lane, type Move } from '../board';
 import { AccessDialog } from '../components/AccessDialog';
 import { Avatar, PriorityLabel, Progress, SourceState, SourceTag, StatusBadge } from '../components/bits';
-import { FilterSelect, MatchLine, SearchBox, useAddressSearch } from '../components/Search';
-import { filterName, searchLink } from '../search';
+import { MatchLine, SearchBox, useAddressSearch } from '../components/Search';
+import { filterName, filterValues, fold, searchLink, withFilter } from '../search';
 import { MilestoneChip } from '../components/Milestones';
+import { PersonMenu } from '../components/PersonMenu';
+import type { Option } from '../components/Picker';
 import { BoardDialog } from '../components/BoardDialog';
 import { STATUS_COLORS } from '../format';
 
@@ -32,7 +34,6 @@ function BoardView({ id }: { id: string }) {
   const [asked, setAsked] = useState<Record<string, { status: Task['status']; what: string }>>({});
 
   const board = useQuery({ queryKey: ['board', id], queryFn: () => api.board(id) });
-  const people = useQuery({ queryKey: ['people'], queryFn: () => api.people() });
   const milestones = useQuery({ queryKey: ['milestones', null], queryFn: () => api.milestones() });
   const milestoneOf = useMemo(() => new Map(milestones.data?.map((m) => [m.id, m])), [milestones.data]);
   const cardsKey = ['cards', id, { q }];
@@ -116,18 +117,7 @@ function BoardView({ id }: { id: string }) {
           )}
           {q && <Link to={searchLink(q)}>Search everywhere</Link>}
           <SearchBox className="board__search" q={q} onSearch={setQ} label="Search in this board" placeholder="Search in this board" />
-          <FilterSelect
-            q={q}
-            onChange={setQ}
-            field="assignee"
-            label="Assignee"
-            any="Anyone"
-            options={[
-              { value: 'me', label: 'Assigned to me' },
-              { value: 'none', label: 'Unassigned' },
-              ...(people.data ?? []).map((p) => ({ value: filterName('assignee', p.name), label: p.name })),
-            ]}
-          />
+          <AssigneeFilter q={q} onChange={setQ} />
           <button className="btn btn--primary" onClick={() => navigate(newTask)}>
             <Plus size={14} /> New task
           </button>
@@ -306,7 +296,7 @@ function Card(props: {
         <div className="task-card__foot">
           {t.checklist.length > 0 && <Progress items={t.checklist} />}
           {t.executorId && (
-            <span className="task-card__executor" title={why ?? `Its status comes from ${t.executorName}: you can pause or resume it`}>
+            <span className="task-card__executor" title={why ?? `Its status comes from ${t.executorName}: you can pause${t.managesExecutor ? ' or resume' : ''} it`}>
               {why ? <Lock size={12} aria-label="Cannot be moved" /> : <Server size={12} />} {t.executorName}
             </span>
           )}
@@ -348,5 +338,34 @@ function ShareDialog({ board, onClose }: { board: Board; onClose: () => void }) 
         readOnly: 'An editor of the board or an administrator can change this.',
       }}
     />
+  );
+}
+
+const WHOSE: Option[] = [
+  { kind: 'choice', id: '', name: 'Anyone' },
+  { kind: 'choice', id: 'me', name: 'Assigned to me' },
+  { kind: 'choice', id: 'none', name: 'Unassigned' },
+];
+
+/** Writes the assignee filter of the search, and shows what is written there. */
+function AssigneeFilter({ q, onChange }: { q: string; onChange: (q: string) => void }) {
+  const written = filterValues(q, 'assignee');
+  const only = written.length === 1 ? written[0]! : undefined;
+  const chosen = written.length === 0 ? '' : ['me', 'none'].find((v) => v === only?.toLowerCase());
+  return (
+    <PersonMenu
+      label="Assignee"
+      pinned={WHOSE}
+      queryKey={['board-assignee']}
+      // The filter is a name: people who share it are one choice.
+      find={async (text) => {
+        const names = [...new Set((await api.findPeople({ q: text })).map((p) => p.name))];
+        return names.map((name) => ({ kind: 'user' as const, id: name, name }));
+      }}
+      taken={(o) => ((o.kind === 'choice' ? o.id === chosen : !!only && fold(o.name) === fold(only)) ? 'shown' : null)}
+      onPick={(o) => onChange(withFilter(q, 'assignee', o.kind === 'choice' ? (o.id ? [o.id] : []) : [filterName('assignee', o.name)]))}
+    >
+      <span className="person-menu__name">{WHOSE.find((w) => w.id === chosen)?.name ?? written.join(', ')}</span>
+    </PersonMenu>
   );
 }

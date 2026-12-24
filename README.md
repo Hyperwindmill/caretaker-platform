@@ -179,6 +179,12 @@ tracker never opens a connection to it.
    come back to the task's timeline. Comments and title or objective edits go
    to caretaker; **Pause** stops it there.
 
+An executor belongs to who connected it. Everyone sees and uses their own: they
+link it to a project that has none, start tasks on it and revoke it.
+Administrators see and manage all of them: they link any executor to any
+project, also to one that has an executor already. Anyone who sees a task can
+pause it and comment on it, whoever the executor belongs to.
+
 ## Work on issues from YouTrack
 
 If your issues live in YouTrack, a connector brings them in as **external

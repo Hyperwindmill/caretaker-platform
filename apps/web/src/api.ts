@@ -14,6 +14,17 @@ export interface User {
 
 export type ProjectVisibility = 'workspace' | 'private';
 
+/** An executor linked to a project. */
+export interface ProjectExecutor {
+  executorId: string;
+  executorProjectId: string;
+  name: string;
+  online: boolean;
+  revoked: boolean;
+  /** Whether you manage it (you connected it, or administer the workspace): only then you start tasks there. */
+  canManage: boolean;
+}
+
 export interface Project {
   id: string;
   slug: string;
@@ -25,7 +36,7 @@ export interface Project {
   reviewEnabled: boolean;
   sddEnabled: boolean;
   /** The executors this project's tasks can go to, oldest first, each with its project id there. */
-  executors: { executorId: string; executorProjectId: string }[];
+  executors: ProjectExecutor[];
   /** Where a task goes when it is activated without choosing: one of `executors`. */
   defaultExecutorId: string | null;
   /** The agent a new task gets when none is chosen. */
@@ -83,6 +94,8 @@ export interface Task {
   /** The executor the task was sent to; it stays there. */
   executorId: string | null;
   executorName: string | null;
+  /** Whether you manage that executor, and so can resume the task. */
+  managesExecutor: boolean;
   /** The project on that executor the task was created in. */
   executorProjectId: string | null;
   /** The task id on the executor, once it was started there. */
@@ -337,8 +350,8 @@ export interface BlockedTask {
   reason: string | null;
   agentName: string | null;
   executorName: string | null;
-  /** Whether it can be resumed: it lives on an executor. */
-  onExecutor: boolean;
+  /** Whether you can resume it: it lives on an executor you manage. */
+  canResume: boolean;
   since: string;
 }
 
@@ -378,6 +391,9 @@ export interface ApiToken {
 export interface Executor {
   id: string;
   name: string;
+  /** Who connected it; null when unknown. */
+  createdByUserId: string | null;
+  createdByName: string | null;
   prefix: string;
   kind: string;
   instanceName: string | null;
@@ -541,8 +557,8 @@ export const api = {
   people: (where: { project?: string; task?: string } = {}) =>
     request<{ people: Person[] }>('GET', `/people?${new URLSearchParams(where)}`).then((r) => r.people),
 
-  /** People to pick from; with a group, who is in it already is marked. */
-  findPeople: (where: { q?: string; group?: string }) =>
+  /** People to pick from; with a group, who is in it already is marked; with a project or a task, only who sees it. */
+  findPeople: (where: { q?: string; group?: string; project?: string; task?: string }) =>
     request<{ people: PersonOption[] }>('GET', `/people/search?${params(where)}`).then((r) => r.people),
   members: (where: { q?: string; role?: string; status?: string; page?: number }) =>
     request<{ members: Member[]; total: number }>('GET', `/members?${params(where)}`),
