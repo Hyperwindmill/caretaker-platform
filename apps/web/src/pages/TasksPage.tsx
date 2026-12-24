@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, type Milestone, type TaskStatus } from '../api';
 import { ExecutorBinding } from '../components/ExecutorBinding';
+import { EditProjectButton } from '../components/EditProject';
 import { MilestoneChip, MilestoneStrip, NewMilestoneButton } from '../components/Milestones';
 import { ProjectAccessButton } from '../components/ProjectAccess';
 import { FilterSelect, MatchLine, SearchBox, useAddressSearch } from '../components/Search';
@@ -64,13 +65,22 @@ export function TasksPage() {
               <Link to="/projects">Projects</Link> /
             </div>
           )}
-          <h1 className="topbar__title">{title}</h1>
+          <h1 className="topbar__title">
+            {title}
+            {project.data?.archived && <span className="label-chip topbar__chip">Archived</span>}
+          </h1>
         </div>
         <div className="topbar__actions">
+          {project.data && <EditProjectButton key={`edit-${project.data.id}`} project={project.data} />}
           {project.data && <ProjectAccessButton key={project.data.id} project={project.data} />}
           {project.data && <ExecutorBinding project={project.data} />}
           <SearchBox key={slug ?? ''} q={q} onSearch={setQ} label="Search in this list" placeholder="Search in this list" />
-          <button className="btn btn--primary" onClick={() => navigate(newTask)}>
+          <button
+            className="btn btn--primary"
+            disabled={project.data?.archived}
+            title={project.data?.archived ? 'An archived project takes no new tasks' : undefined}
+            onClick={() => navigate(newTask)}
+          >
             <Plus size={14} /> New task
           </button>
         </div>
@@ -80,6 +90,7 @@ export function TasksPage() {
         <MilestoneStrip
           key={slug}
           projectSlug={slug}
+          archived={project.data?.archived}
           milestones={milestones.data}
           selected={milestone?.id}
           onSelect={(id) => selectMilestone(milestones.data.find((m) => m.id === id))}
@@ -109,7 +120,7 @@ export function TasksPage() {
               options={[{ value: 'none', label: 'Created here' }, ...sources.map((c) => ({ value: filterName('source', c.name), label: c.name }))]}
             />
           )}
-          {slug && milestones.data?.length === 0 && <NewMilestoneButton projectSlug={slug} />}
+          {slug && milestones.data?.length === 0 && !project.data?.archived && <NewMilestoneButton projectSlug={slug} />}
           <label className="checkbox-label">
             <input type="checkbox" checked={archived} onChange={(e) => set('archived', e.target.checked ? 'true' : '')} />
             Show archived

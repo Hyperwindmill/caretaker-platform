@@ -61,6 +61,45 @@ describe('users, groups and project access', () => {
     assert.ok((await as('Bruno', 'GET', '/members')).json.members.every((m: any) => m.email === null));
   });
 
+  it('lets the managers of a project and the administrators edit it', async () => {
+    await as('Bruno', 'POST', '/projects', { slug: 'edit', name: 'Edit', repositoryUrl: 'https://git.test/a' });
+    const path = '/projects/edit';
+    // Carla sees it, but does not manage it.
+    assert.equal((await as('Carla', 'GET', path)).status, 200);
+    assert.equal((await as('Carla', 'PATCH', path, { name: 'x' })).status, 403);
+    assert.equal((await as('Carla', 'PATCH', '/projects/secret', { name: 'x' })).status, 404);
+    assert.equal((await as('Bruno', 'PATCH', path, { name: '  ' })).status, 400);
+
+    const edited = await as('Bruno', 'PATCH', path, { name: ' Edited ', description: 'New', repositoryUrl: null, defaultBranch: 'dev' });
+    assert.equal(edited.status, 200);
+    const { name, slug, description, repositoryUrl, defaultBranch } = edited.json.project;
+    assert.deepEqual([name, slug, description, repositoryUrl, defaultBranch], ['Edited', 'edit', 'New', null, 'dev']);
+
+    // The same name again is no change, and leaves no trace.
+    const trail = async () => (await db.select().from(auditLog)).filter((a) => a.action === 'project.update' && a.targetId === 'edit');
+    await as('Bruno', 'PATCH', path, { name: 'Edited ' });
+    assert.equal((await trail()).length, 1);
+
+    // Archived it leaves the lists, with its tasks, and takes no more, until it is back.
+    await as('Bruno', 'POST', `${path}/tasks`, { title: 'Early' });
+    const titles = async (from: string) => (await as('Bruno', 'GET', from)).json.tasks.map((t: any) => t.title);
+    assert.ok((await titles('/tasks')).includes('Early'));
+    assert.equal((await as('Ada', 'PATCH', path, { archived: true })).json.project.archived, true);
+    assert.ok(!(await slugs('Carla')).includes('edit'));
+    assert.ok(!(await titles('/tasks')).includes('Early'));
+    assert.ok((await titles('/tasks?archived=true')).includes('Early'));
+    assert.deepEqual(await titles(`${path}/tasks`), ['Early']);
+    assert.ok((await as('Carla', 'GET', '/projects?archived=true')).json.projects.some((p: any) => p.slug === 'edit'));
+    assert.equal((await as('Bruno', 'POST', `${path}/tasks`, { title: 'Late' })).status, 400);
+    assert.equal((await as('Bruno', 'PATCH', path, { archived: false })).status, 200);
+    assert.ok((await slugs('Carla')).includes('edit'));
+
+    // Whoever is made a manager edits it too.
+    await as('Bruno', 'PUT', `${path}/access/user/${ids.Carla}`, { role: 'manager' });
+    assert.equal((await as('Carla', 'PATCH', path, { name: 'Mine' })).status, 200);
+    await as('Ada', 'PATCH', path, { archived: true });
+  });
+
   it('lets only administrators manage people and groups', async () => {
     assert.equal((await as('Bruno', 'PATCH', `/members/${ids.Bruno}`, { role: 'admin' })).status, 403);
     assert.equal((await as('Bruno', 'POST', '/groups', { name: 'Mine' })).status, 403);

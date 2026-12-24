@@ -49,6 +49,9 @@ export interface Project {
   updatedAt: string;
 }
 
+/** The key is not here: it never changes. */
+export type ProjectPatch = Partial<Pick<Project, 'name' | 'description' | 'repositoryUrl' | 'defaultBranch' | 'archived'>>;
+
 export interface ChecklistItem {
   id: string;
   text: string;
@@ -459,9 +462,14 @@ export const api = {
   logout: () => request<{ ok: true; logoutUrl: string | null }>('POST', '/auth/logout'),
 
   projects: () => request<{ projects: Project[] }>('GET', '/projects').then((r) => r.projects),
+  /** Archived ones included. */
+  allProjects: () => request<{ projects: Project[] }>('GET', '/projects?archived=true').then((r) => r.projects),
   project: (slug: string) => request<{ project: Project }>('GET', `/projects/${slug}`).then((r) => r.project),
   createProject: (input: { slug: string; name: string; description?: string; repositoryUrl?: string; visibility?: ProjectVisibility }) =>
     request<{ project: Project }>('POST', '/projects', input).then((r) => r.project),
+
+  updateProject: (slug: string, patch: ProjectPatch) =>
+    request<{ project: Project }>('PATCH', `/projects/${slug}`, patch).then((r) => r.project),
 
   projectAccess: (slug: string) =>
     request<{ access: ProjectAccess }>('GET', `/projects/${slug}/access`).then((r) => r.access),

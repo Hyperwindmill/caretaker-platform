@@ -238,6 +238,11 @@ code,
   text-overflow: ellipsis;
 }
 
+.topbar__chip {
+  margin-left: 8px;
+  vertical-align: 2px;
+}
+
 .topbar__crumbs {
   display: flex;
   align-items: center;
@@ -367,6 +372,12 @@ code,
   border-radius: var(--radius-sm);
   outline: none;
   transition: var(--transition-fast);
+}
+
+.input:disabled {
+  color: var(--text-muted);
+  background: transparent;
+  cursor: not-allowed;
 }
 
 .input:focus,

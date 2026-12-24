@@ -96,7 +96,7 @@ pnpm workspace, Node 26, TypeScript, ESM.
   the identity provider: `admin` manages people, creates groups and sees every
   project, `member` is everyone else (`viewer` is in the enum, not enforced
   and not offered). The workspace always keeps an active administrator. A
-  project's `manager`s (its creator, and who they name) decide who sees it.
+  project's `manager`s (its creator, and who they name) edit it and decide who sees it.
   People are deactivated, never deleted. People, groups and access are changed
   in the web interface only, not through MCP.
 - **People are invited to groups** (`services/groups.ts`, `drizzle/0024`): no
