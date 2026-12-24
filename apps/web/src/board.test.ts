@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { lanesOf, moveTo, moveToLane, place, stuck } from './board';
 import type { BoardCards, Task, TaskStatus } from './api';
 
-const mine = (status: TaskStatus) => ({ status, executorId: null, executorTaskId: null, executorName: null });
-const sent = (status: TaskStatus) => ({ status, executorId: 'e', executorTaskId: 't', executorName: 'box' });
+const mine = (status: TaskStatus) => ({ status, executorId: null, executorTaskId: null, executorName: null, managesExecutor: false });
+const sent = (status: TaskStatus) => ({ status, executorId: 'e', executorTaskId: 't', executorName: 'box', managesExecutor: true });
 const columns = (['draft', 'active,planning', 'reviewing', 'paused,blocked', 'done'] as const).map((s) => ({
   statuses: s.split(',') as TaskStatus[],
 }));
@@ -22,6 +22,12 @@ describe('moving cards', () => {
     assert.deepEqual(all('reviewing'), [null, null, null, 'pause', null]);
     assert.deepEqual(all('blocked'), [null, 'resume', null, null, null]);
     assert.deepEqual(all('done'), [null, null, null, null, null]);
+  });
+
+  it('resumes only on an executor one manages, and still pauses', () => {
+    const theirs = (s: TaskStatus) => ({ ...sent(s), managesExecutor: false });
+    assert.match(stuck(theirs('blocked'), columns) ?? '', /administrator/);
+    assert.equal(stuck(theirs('active'), columns), undefined);
   });
 
   it('says why a card stays where it is', () => {

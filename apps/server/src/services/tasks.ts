@@ -2,6 +2,7 @@ import { and, arrayOverlaps, asc, count, desc, eq, gt, ilike, inArray, isNull, o
 import { alias } from 'drizzle-orm/pg-core';
 import type { Db, Tx } from '../db/client.js';
 import { agents, connectors, executors, milestones, projects, taskMessages, tasks, taskSources, users } from '../db/schema.js';
+import { managesExecutor } from './executors.js';
 import { TASK_STATUSES, type TaskMessageType, type TaskStatus } from '../protocol/index.js';
 import type { Actor } from './projects.js';
 import { getProject } from './projects.js';
@@ -88,6 +89,8 @@ export interface TaskView extends Task {
   reporterName: string | null;
   /** The executor the task was sent to, if any. */
   executorName: string | null;
+  /** Whether the person asking manages that executor, and so can resume the task. */
+  managesExecutor: boolean;
   /** Set on a task that a connector brought in. */
   source: SourceView | null;
   milestoneName: string | null;
@@ -103,6 +106,7 @@ const taskViewColumns = {
   assigneeUserName: users.name,
   reporterName: reporters.name,
   executorName: executors.name,
+  managesExecutor,
   source: taskSources,
   connectorName: connectors.name,
   milestoneName: milestones.name,
@@ -116,6 +120,7 @@ function toView(row: {
   assigneeUserName: string | null;
   reporterName: string | null;
   executorName: string | null;
+  managesExecutor: boolean;
   source: typeof taskSources.$inferSelect | null;
   connectorName: string | null;
   milestoneName: string | null;

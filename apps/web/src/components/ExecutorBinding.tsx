@@ -8,21 +8,24 @@ import { Dialog } from './Dialog';
 /**
  * The project's executors, in the project header: which connected executors
  * its tasks can go to, the project each one uses there, and the default a
- * task goes to when it is activated without choosing.
+ * task goes to when it is activated without choosing. Administrators link any
+ * executor; anyone else one of their own, to a project that has none.
  */
 export function ExecutorBinding({ project }: { project: Project }) {
   const qc = useQueryClient();
   const executors = useQuery({ queryKey: ['executors'], queryFn: api.executors });
+  const admin = useQuery({ queryKey: ['me'], queryFn: api.me }).data?.user.role === 'admin';
   const [open, setOpen] = useState(false);
   const [executorId, setExecutorId] = useState('');
   const [remoteId, setRemoteId] = useState('');
 
-  const byId = new Map(executors.data?.map((e) => [e.id, e]));
   const linked = new Set(project.executors.map((l) => l.executorId));
+  const canAdd = admin || project.executors.length === 0;
   const addable = executors.data?.filter((e) => !e.revokedAt && !linked.has(e.id)) ?? [];
   const chosen = addable.find((e) => e.id === executorId);
   const fallback = project.executors.find((l) => l.executorId === project.defaultExecutorId);
-  const current = fallback ? byId.get(fallback.executorId) : undefined;
+  // The default is changed only from and to an executor one manages.
+  const canMoveDefault = !fallback || fallback.canManage;
 
   const saved = (p: Project) => {
     qc.setQueryData(['project', project.slug], p);
@@ -46,10 +49,10 @@ export function ExecutorBinding({ project }: { project: Project }) {
   return (
     <>
       <button className="btn" onClick={() => setOpen(true)} title="The executors that work on this project">
-        <span className={`status-dot ${current?.online ? 'status-dot--online' : ''}`} />
-        {current && fallback ? (
+        <span className={`status-dot ${fallback?.online ? 'status-dot--online' : ''}`} />
+        {fallback ? (
           <>
-            {current.name} <span className="faint mono">/ {fallback.executorProjectId}</span>
+            {fallback.name} <span className="faint mono">/ {fallback.executorProjectId}</span>
             {project.executors.length > 1 && <span className="faint">+{project.executors.length - 1}</span>}
           </>
         ) : project.executors.length > 0 ? (
@@ -74,48 +77,54 @@ export function ExecutorBinding({ project }: { project: Project }) {
           {project.executors.length > 0 && (
             <div className="list" style={{ marginBottom: 16 }}>
               {project.executors.map((l) => {
-                const e = byId.get(l.executorId);
                 const isDefault = l.executorId === project.defaultExecutorId;
                 return (
                   <div key={l.executorId} className="list__row">
-                    <span className={`status-dot ${e?.online ? 'status-dot--online' : ''}`} />
+                    <span className={`status-dot ${l.online ? 'status-dot--online' : ''}`} />
                     <div style={{ minWidth: 0 }}>
-                      <strong>{e?.name ?? 'Executor'}</strong> <span className="faint mono">/ {l.executorProjectId}</span>
-                      {e?.revokedAt && <span className="faint"> (revoked)</span>}
+                      <strong>{l.name}</strong> <span className="faint mono">/ {l.executorProjectId}</span>
+                      {l.revoked && <span className="faint"> (revoked)</span>}
                     </div>
                     <span style={{ marginLeft: 'auto' }} />
                     {isDefault ? (
                       <span className="badge" title="Tasks go here unless another executor is chosen">
                         Default
                       </span>
-                    ) : (
+                    ) : canMoveDefault && l.canManage ? (
                       <button
                         type="button"
                         className="btn btn--ghost btn--sm"
-                        disabled={makeDefault.isPending || !!e?.revokedAt}
+                        disabled={makeDefault.isPending || l.revoked}
                         onClick={() => makeDefault.mutate(l.executorId)}
                       >
                         Make default
                       </button>
+                    ) : null}
+                    {l.canManage && (
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--icon"
+                        aria-label={`Remove ${l.name}`}
+                        title="Remove from this project. Tasks already sent there stay on it."
+                        disabled={remove.isPending}
+                        onClick={() => remove.mutate(l.executorId)}
+                      >
+                        <X size={14} />
+                      </button>
                     )}
-                    <button
-                      type="button"
-                      className="btn btn--ghost btn--icon"
-                      aria-label={`Remove ${e?.name ?? 'executor'}`}
-                      title="Remove from this project. Tasks already sent there stay on it."
-                      disabled={remove.isPending}
-                      onClick={() => remove.mutate(l.executorId)}
-                    >
-                      <X size={14} />
-                    </button>
                   </div>
                 );
               })}
             </div>
           )}
-          {executors.data && executors.data.filter((e) => !e.revokedAt).length === 0 ? (
+          {!canAdd ? (
             <p className="muted" style={{ marginTop: 0 }}>
-              No executor is connected yet. <Link to="/executors">Connect one</Link> first.
+              Only an administrator can add another executor
+              {project.executors.some((l) => !l.canManage) ? ', or change one that is not yours' : ''}.
+            </p>
+          ) : executors.data && executors.data.filter((e) => !e.revokedAt).length === 0 ? (
+            <p className="muted" style={{ marginTop: 0 }}>
+              {admin ? 'No executor is connected yet.' : 'You have no executor yet.'} <Link to="/executors">Connect one</Link> first.
             </p>
           ) : addable.length === 0 ? (
             <p className="muted" style={{ marginTop: 0 }}>
@@ -137,6 +146,7 @@ export function ExecutorBinding({ project }: { project: Project }) {
                   {addable.map((e) => (
                     <option key={e.id} value={e.id}>
                       {e.name}
+                      {admin && e.createdByName ? ` · ${e.createdByName}` : ''}
                       {e.online ? '' : ' (offline)'}
                     </option>
                   ))}

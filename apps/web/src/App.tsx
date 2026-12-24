@@ -51,7 +51,7 @@ export function App() {
         <Route path="/users" element={<UsersPage user={me.data.user} />} />
         <Route path="/groups" element={<GroupsPage user={me.data.user} />} />
         <Route path="/groups/:id" element={<GroupPage user={me.data.user} />} />
-        <Route path="/executors" element={<ExecutorsPage publicUrl={me.data.publicUrl} />} />
+        <Route path="/executors" element={<ExecutorsPage publicUrl={me.data.publicUrl} user={me.data.user} />} />
         <Route path="/connectors" element={<ConnectorsPage user={me.data.user} />} />
         <Route path="/connectors/new" element={<ConnectorPage />} />
         <Route path="/connectors/:id" element={<ConnectorPage />} />

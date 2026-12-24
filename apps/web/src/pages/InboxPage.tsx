@@ -171,7 +171,7 @@ function Blocked({ task: t, reply }: { task: BlockedTask; reply: ReplyState }) {
           focusKey={t.key}
           placeholder="Write a reply. @ mentions a person."
           submitLabel="Reply"
-          resume={t.onExecutor}
+          resume={t.canResume}
           onCancel={reply.close}
           onSent={(andResumed) => {
             reply.close();
@@ -188,7 +188,7 @@ function Blocked({ task: t, reply }: { task: BlockedTask; reply: ReplyState }) {
               <Check size={14} /> Resuming: waiting for {t.executorName ?? 'the executor'}
             </span>
           )}
-          {t.onExecutor && !resumed && (
+          {t.canResume && !resumed && (
             <button type="button" className="btn" onClick={() => resume.mutate()} disabled={resume.isPending}>
               <Play size={13} /> Resume
             </button>

@@ -7,7 +7,7 @@ import { inWorkspace, type Db } from '../db/client.js';
 import { CHECKLIST_STATUS_VALUES, TASK_STATUS_VALUES } from '../protocol/index.js';
 import { AGENT_ROLES, createAgent, deleteAgent, getAgent, listAgents, updateAgent } from '../services/agents.js';
 import { ServiceError, badRequest, notFound } from '../services/errors.js';
-import { listExecutors } from '../services/executors.js';
+import { findExecutorId, listExecutors } from '../services/executors.js';
 import {
   activateTask,
   linkExecutor,
@@ -141,13 +141,7 @@ function buildServer(db: Db, actor: Actor): McpServer {
   const read = { readOnlyHint: true };
 
   /** An executor by id, or by name among those not revoked. */
-  const executorId = async (ctx: Ctx, ref: string) => {
-    const all = await listExecutors(ctx.db, ctx.workspaceId);
-    const ex =
-      all.find((e) => e.id === ref) ?? all.find((e) => !e.revokedAt && e.name.toLowerCase() === ref.toLowerCase());
-    if (!ex) throw notFound(`Executor ${ref}`);
-    return ex.id;
-  };
+  const executorId = (ctx: Ctx, ref: string) => findExecutorId(ctx.db, ctx.workspaceId, ref);
   const agentId = async (ctx: Ctx, ref: string | null | undefined) =>
     ref === undefined ? undefined : ref === null || ref === '' ? null : (await getAgent(ctx.db, ctx.workspaceId, ref)).id;
 
@@ -228,7 +222,7 @@ function buildServer(db: Db, actor: Actor): McpServer {
   );
   tool(
     'project_link_executor',
-    "Link an executor to a project, with the executor's project its tasks go to (see executor_list for both), or change that project. A project can have several executors; the first one linked becomes the default.",
+    "Link an executor to a project, with the executor's project its tasks go to (see executor_list for both), or change that project. A project can have several executors; the first one linked becomes the default. You link your own executors, to a project that has none; an administrator links any.",
     {
       project: z.string().describe('Project slug'),
       executor: z.string().describe('Executor id or name'),
@@ -244,14 +238,14 @@ function buildServer(db: Db, actor: Actor): McpServer {
   );
   tool(
     'project_unlink_executor',
-    'Remove an executor from a project. Tasks already sent to it stay there. If it was the default, the next linked executor becomes the default.',
+    'Remove an executor from a project. Tasks already sent to it stay there. If it was the default, the next linked executor becomes the default. Only your own executors, unless you administer the workspace.',
     { project: z.string().describe('Project slug'), executor: z.string().describe('Executor id or name') },
     async (a, ctx) => unlinkExecutor(ctx.db, ctx.actor, a.project, await executorId(ctx, a.executor)),
     { destructiveHint: true },
   );
   tool(
     'project_set_default_executor',
-    'Choose which of the executors linked to a project a task goes to when none is named at activation. Null clears it.',
+    'Choose which of the executors linked to a project a task goes to when none is named at activation. Null clears it. Only from and to your own executors, unless you administer the workspace.',
     { project: z.string().describe('Project slug'), executor: z.string().nullable().describe('Executor id or name, or null') },
     async (a, ctx) =>
       setDefaultExecutor(ctx.db, ctx.actor, a.project, a.executor ? await executorId(ctx, a.executor) : null),
@@ -509,10 +503,10 @@ function buildServer(db: Db, actor: Actor): McpServer {
   );
   tool(
     'task_activate',
-    "Start a task on an executor, or resume a paused or blocked one. The first time, it goes to the executor named (one linked to the project) or the project's default; once there it stays on that executor.",
+    "Start a task on an executor, or resume a paused or blocked one. The first time, it goes to the executor named (one linked to the project) or the project's default; once there it stays on that executor. Only on executors of yours, unless you administer the workspace.",
     {
       key: z.string(),
-      executor: z.string().optional().describe('Executor id or name; only for a task not sent yet'),
+      executor: z.string().optional().describe("Executor id or name; only for a task not sent yet. One of yours, unless you administer the workspace"),
     },
     async (a, ctx) =>
       taskOut(
@@ -706,12 +700,13 @@ function buildServer(db: Db, actor: Actor): McpServer {
   );
   tool(
     'executor_list',
-    'List the executors, whether they are online, and the projects each one reported. Executors and their tokens are created in the web interface only.',
+    'List your executors (all of them for an administrator), whether they are online, and the projects each one reported. The executors of a project are in project_get. Executors and their tokens are created in the web interface only.',
     {},
     async (_a, ctx) =>
       (await listExecutors(ctx.db, ctx.workspaceId)).map((e) => ({
         id: e.id,
         name: e.name,
+        owner: e.createdByName,
         kind: e.kind,
         online: e.online,
         revoked: !!e.revokedAt,
