@@ -111,6 +111,8 @@ export interface Task {
   agentNotes: string;
   createdAt: string;
   updatedAt: string;
+  /** Who did what `updatedAt` is about; null when unknown. */
+  updatedBy: string | null;
 }
 
 export type ConnectorType = 'youtrack';

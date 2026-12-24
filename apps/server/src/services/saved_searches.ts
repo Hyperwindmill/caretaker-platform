@@ -115,7 +115,7 @@ export async function createSavedSearch(db: Db, actor: Actor, input: SavedSearch
     // Made private once its creator has access: a row one cannot see cannot be written.
     const [row] = await tx
       .insert(savedSearches)
-      .values({ ...values, workspaceId, visibility: 'workspace', createdByUserId: userId })
+      .values({ ...values, workspaceId, visibility: 'workspace' })
       .returning({ id: savedSearches.id });
     await tx.insert(savedSearchAccess).values({ workspaceId, searchId: row.id, userId, role: 'editor' });
     await tx.update(savedSearches).set({ visibility: 'private' }).where(eq(savedSearches.id, row.id));

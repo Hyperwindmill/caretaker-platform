@@ -188,7 +188,7 @@ export async function updateConnector(
     const [row] = await tx
       .update(connectors)
       // Without its lease a reading in progress stops, and a new one starts from what was saved.
-      .set({ name, config, leasedUntil: null, nextSyncAt: new Date(), failures: 0, updatedAt: new Date() })
+      .set({ name, config, leasedUntil: null, nextSyncAt: new Date(), failures: 0, ...(token ? { updatedAt: new Date() } : {}) })
       .where(eq(connectors.id, id))
       .returning();
     if (!row) throw notFound('Connector');

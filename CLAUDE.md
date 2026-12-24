@@ -192,6 +192,15 @@ pnpm workspace, Node 26, TypeScript, ESM.
   message with before/after. Configuration changes (projects, executors,
   agents, later MCP admin tools) write `audit_log` with the client
   (`web`, `mcp:<name>`).
+- **Every row says who and when** (`stamps()` in `schema.ts`,
+  `drizzle/0028`): created and last updated, by whom (`…ByUserId`) and what
+  (`…ByKind`: a person, an executor, another tracker, the tracker). Triggers
+  write them from the scope of `inWorkspace`, services never do. A new table
+  takes `stamps()` and the two triggers, or its reason not to in
+  `src/db/stamps.test.ts`. A column the tracker keeps for itself (last poll,
+  next number) goes in the arguments of the table's `stamp_updated`, or
+  writing it counts as a change. An agent with a person's token is that
+  person; the timeline and `audit_log` have the client.
 - **Secrets are stored hashed.** Session cookies, personal tokens and
   executor tokens: SHA-256 only, shown once. No token can mint a token:
   executor and personal tokens are created only from the web UI. What must be
