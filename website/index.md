@@ -52,7 +52,7 @@ features:
     linkText: MCP clients
   - icon: 📎
     title: Issues from YouTrack
-    details: Bring in the issues you already have as tasks, read-only, and let your agents work on them. New: tested only on a simulated YouTrack so far.
+    details: Bring in the issues you already have as tasks, read-only, and let your agents work on them. Tested only on a simulated YouTrack so far.
     link: /guide/connect/youtrack
     linkText: YouTrack
   - icon: 🔐
