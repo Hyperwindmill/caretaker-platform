@@ -31,7 +31,7 @@ export function ProjectAccessButton({ project }: { project: Project }) {
             private: 'The people and groups below see the project and work on its tasks. Administrators always do.',
             workspace:
               'Everyone sees the project and works on its tasks. The people and groups below keep their access if it becomes private.',
-            roles: 'Managers also decide who sees the project.',
+            roles: 'Managers also edit the project and decide who sees it.',
             readOnly: 'A manager of the project or an administrator can change this.',
           }}
         />

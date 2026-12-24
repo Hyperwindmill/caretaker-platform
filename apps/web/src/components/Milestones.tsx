@@ -46,6 +46,8 @@ export function MilestoneChip({ milestone: m }: { milestone: Milestone }) {
 /** A project's milestones above its tasks: choosing one shows only its tasks. */
 export function MilestoneStrip(props: {
   projectSlug: string;
+  /** An archived project takes no new milestones. */
+  archived?: boolean;
   milestones: Milestone[];
   selected?: string;
   onSelect: (id: string | undefined) => void;
@@ -90,7 +92,7 @@ export function MilestoneStrip(props: {
         })}
       </div>
       <div className="milestones__actions">
-        <NewMilestoneButton projectSlug={props.projectSlug} />
+        {!props.archived && <NewMilestoneButton projectSlug={props.projectSlug} />}
         {closed > 0 && (
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => setWithClosed(!withClosed)}>
             {withClosed ? 'Hide closed' : `Show closed (${closed})`}

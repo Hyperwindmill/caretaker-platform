@@ -1,8 +1,9 @@
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { auditLog, projectAccess, projectExecutors, projects } from '../db/schema.js';
+import { canManageProject } from './access.js';
 import type { Principal } from './auth.js';
-import { badRequest, conflict, notFound } from './errors.js';
+import { badRequest, conflict, forbidden, notFound } from './errors.js';
 
 export type Project = typeof projects.$inferSelect;
 
@@ -113,6 +114,7 @@ export async function createProject(db: Db, actor: Actor, input: ProjectInput): 
   });
 }
 
+/** Its managers and the administrators edit a project. The slug never changes: task keys are built from it. */
 export async function updateProject(
   db: Db,
   actor: Actor,
@@ -121,11 +123,15 @@ export async function updateProject(
 ): Promise<Project> {
   const workspaceId = actor.principal.workspaceId;
   const current = await getProject(db, workspaceId, slug);
-  if (patch.name !== undefined && !patch.name.trim()) throw badRequest('name cannot be blank');
+  if (!(await canManageProject(db, actor.principal, current.id))) {
+    throw forbidden('Only a manager of the project or an administrator can edit it');
+  }
+  const wanted = patch.name === undefined ? patch : { ...patch, name: patch.name.trim() };
+  if (wanted.name === '') throw badRequest('name cannot be blank');
   const changes: Partial<Project> = {};
   for (const key of ['name', 'description', 'repositoryUrl', 'defaultBranch', 'archived'] as const) {
-    if (patch[key] !== undefined && patch[key] !== current[key]) {
-      (changes as Record<string, unknown>)[key] = key === 'name' ? patch.name!.trim() : patch[key];
+    if (wanted[key] !== undefined && wanted[key] !== current[key]) {
+      (changes as Record<string, unknown>)[key] = wanted[key];
     }
   }
   if (Object.keys(changes).length === 0) return current;

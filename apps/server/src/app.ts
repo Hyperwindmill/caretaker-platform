@@ -569,9 +569,12 @@ export function createApp(opts: AppOptions) {
     return c.json({ task }, 201);
   });
 
-  api.get('/tasks', async (c) =>
-    c.json({ tasks: await withFound(c, await listTasks(c.get('db'), c.get('principal').workspaceId, taskQuery(c))) }),
-  );
+  // The tasks of archived projects are archived with them.
+  api.get('/tasks', async (c) => {
+    const query = taskQuery(c);
+    const list = await listTasks(c.get('db'), c.get('principal').workspaceId, { ...query, liveProjects: !query.includeArchived });
+    return c.json({ tasks: await withFound(c, list) });
+  });
   // What the search box suggests after each filter.
   api.get('/search/filters', async (c) =>
     c.json({ filters: await filterValues(c.get('db'), c.get('principal').workspaceId) }),

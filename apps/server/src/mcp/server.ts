@@ -206,7 +206,7 @@ function buildServer(db: Db, actor: Actor): McpServer {
   );
   tool(
     'project_update',
-    'Change a project. Only the fields given change; null clears one.',
+    'Change a project you manage (administrators change any). Only the fields given change; null clears one. An archived project takes no new tasks and leaves the lists, with its tasks; nothing is deleted.',
     {
       project: z.string().describe('Project slug'),
       name: z.string().optional(),
@@ -313,7 +313,7 @@ function buildServer(db: Db, actor: Actor): McpServer {
 
   tool(
     'task_list',
-    'List tasks, newest activity first. Archived tasks are left out unless asked.',
+    'List tasks, newest activity first. Archived tasks are left out unless asked, and so are those of archived projects when no project is given.',
     {
       project: z.string().optional().describe('Project slug'),
       status: z.array(z.enum(TASK_STATUS_VALUES)).optional(),
@@ -335,6 +335,7 @@ function buildServer(db: Db, actor: Actor): McpServer {
         milestoneId: a.milestone ? (await findMilestone(ctx.db, ctx.workspaceId, a.project!, a.milestone)).id : undefined,
         q: a.query,
         includeArchived: a.include_archived,
+        liveProjects: !a.project && !a.include_archived,
         limit: a.limit ?? 50,
       });
       return tasks.map(taskOut);
