@@ -81,6 +81,11 @@ and groups given access see it, its tasks and anything about them, in the portal
 and through MCP. Whoever creates a project is its **manager** and decides who
 sees it, from the button in the project's header.
 
+A **group** gives several people access at once. Administrators create groups; a
+group's **managers** invite people to it, remove them and name other managers. Who
+is invited is in the group at once, and the invite says which private projects and
+boards that opens to them.
+
 A person is recognised by their **verified email**: if your provider gives them
 another id, or you change provider, they find their user, role and tasks again. An
 email the provider does not vouch for never opens an existing account. When

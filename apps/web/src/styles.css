@@ -1683,75 +1683,63 @@ a.card:hover {
 
 /* --- Users, groups and project access -------------------------------------- */
 
-.users__who {
-  flex: 1 1 200px;
-  min-width: 0;
+.people__intro {
+  max-width: 760px;
+  margin: 0;
+  padding: 14px 24px;
 }
 
-.users__email {
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.users__groups {
-  flex: 1 1 160px;
-  min-width: 0;
-}
-
-.users__seen {
-  width: 150px;
-  font-size: 12px;
-}
-
-.users__role {
-  width: 130px;
-}
-
-span.users__role {
-  padding: 0 9px;
-}
-
-.users__toggle {
-  width: 92px;
-  justify-content: center;
-}
-
-.groups__body {
-  flex: 1;
-  min-width: 0;
-}
-
-.groups__members {
+.people__name {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 6px 2px;
-  margin-top: 6px;
+  gap: 10px;
+  min-width: 0;
 }
 
-.groups__member {
-  display: inline-flex;
-  align-items: center;
+.people__who {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.people__detail {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.people__actions {
+  display: flex;
+  justify-content: flex-end;
   gap: 4px;
 }
 
-.groups__member button {
+.table--still tbody tr {
+  cursor: default;
+}
+
+.pager {
   display: flex;
-  padding: 2px;
-  color: inherit;
-  background: none;
-  border: 0;
-  cursor: pointer;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 24px;
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
-.groups__member button:hover {
-  color: var(--text);
+.avatar--group {
+  background: var(--surface-3);
+  color: var(--accent-cyan);
 }
 
-.groups__add {
-  font-size: 11px;
-  padding: 1px 6px;
+.group__opens {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.access__list {
+  max-height: 264px;
+  overflow-y: auto;
+  margin-bottom: 14px;
 }
 
 .access__row {
@@ -1765,9 +1753,108 @@ span.users__role {
   text-overflow: ellipsis;
 }
 
-.access__group {
-  background: var(--surface-3);
-  color: var(--accent-cyan);
+.picker .search {
+  width: 100%;
+}
+
+.picker__list {
+  max-height: 232px;
+  overflow-y: auto;
+  margin: 6px 0 0;
+  padding: 4px 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.picker__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.picker__item[aria-selected='true'] {
+  background: var(--accent-cyan-soft);
+}
+
+.picker__item[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.picker__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.picker__state {
+  margin-left: auto;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.picker__empty {
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.invite__chosen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 2px;
+  max-height: 96px;
+  overflow-y: auto;
+  margin-bottom: 8px;
+}
+
+.invite__person {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.invite__person button {
+  display: flex;
+  padding: 2px;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.invite__person button:hover {
+  color: var(--text);
+}
+
+.invite__opens {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border-radius: var(--radius-md);
+}
+
+.invite__opens ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  max-height: 84px;
+  overflow-y: auto;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.invite__opens li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
 }
 
 /* --- Milestones ---------------------------------------------------------- */

@@ -1,4 +1,4 @@
-import { ChevronsUp, ChevronUp, Minus, ChevronDown, AlertTriangle, ExternalLink, Plug, Quote as QuoteIcon } from 'lucide-react';
+import { ChevronsUp, ChevronUp, Minus, ChevronDown, AlertTriangle, ExternalLink, Plug, Quote as QuoteIcon, Users } from 'lucide-react';
 import type { ConnectorType, Mention, Priority, Quote, TaskSource, TaskStatus } from '../api';
 import { checklistProgress, initials, PRIORITY_LABELS, STATUS_COLORS, TRACKERS } from '../format';
 import { mentionPattern, renderMarkdown } from '../markdown';
@@ -77,6 +77,14 @@ export function Avatar({ name }: { name: string }) {
   return (
     <span className="avatar" aria-hidden="true" style={{ background: `oklch(0.78 0.12 ${hue})` }}>
       {initials(name)}
+    </span>
+  );
+}
+
+export function GroupAvatar() {
+  return (
+    <span className="avatar avatar--group" role="img" aria-label="Group">
+      <Users size={13} />
     </span>
   );
 }

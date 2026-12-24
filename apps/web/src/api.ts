@@ -211,7 +211,38 @@ export interface Group {
   id: string;
   name: string;
   description: string | null;
-  members: Person[];
+  /** How many people are in it. */
+  members: number;
+  /** Whether the signed-in person decides who is in it. */
+  canManage: boolean;
+}
+
+export type GroupRole = 'member' | 'manager';
+
+/** A person in a group, and who invited them. */
+export interface GroupMember extends Person {
+  email: string | null;
+  active: boolean;
+  role: GroupRole;
+  invitedBy: string | null;
+  invitedAt: string;
+}
+
+/** A project, board or saved search shared with a group, among those the signed-in person sees. */
+export interface GroupAccess {
+  kind: 'project' | 'board' | 'search';
+  id: string;
+  name: string;
+  role: ProjectRole | BoardRole;
+  private: boolean;
+}
+
+/** A person found by a picker. */
+export interface PersonOption extends Person {
+  email: string | null;
+  /** Two of their groups. */
+  groups: string[];
+  inGroup: boolean;
 }
 
 export type ProjectRole = 'member' | 'manager';
@@ -379,6 +410,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T;
 }
 
+/** A query string without what is left out or empty. */
+function params(where: Record<string, string | number | boolean | undefined>) {
+  return new URLSearchParams(Object.entries(where).flatMap(([k, v]) => (v ? [[k, String(v)]] : [])));
+}
+
 /** A piece of text, highlighted or not. */
 export interface Segment {
   text: string;
@@ -505,19 +541,29 @@ export const api = {
   people: (where: { project?: string; task?: string } = {}) =>
     request<{ people: Person[] }>('GET', `/people?${new URLSearchParams(where)}`).then((r) => r.people),
 
-  members: () => request<{ members: Member[] }>('GET', '/members').then((r) => r.members),
+  /** People to pick from; with a group, who is in it already is marked. */
+  findPeople: (where: { q?: string; group?: string }) =>
+    request<{ people: PersonOption[] }>('GET', `/people/search?${params(where)}`).then((r) => r.people),
+  members: (where: { q?: string; role?: string; status?: string; page?: number }) =>
+    request<{ members: Member[]; total: number }>('GET', `/members?${params(where)}`),
   updateMember: (id: string, patch: { role?: 'admin' | 'member'; active?: boolean }) =>
     request<{ member: Member }>('PATCH', `/members/${id}`, patch).then((r) => r.member),
-  groups: () => request<{ groups: Group[] }>('GET', '/groups').then((r) => r.groups),
+  groups: (where: { q?: string; mine?: boolean; page?: number } = {}) =>
+    request<{ groups: Group[]; total: number }>('GET', `/groups?${params(where)}`),
+  group: (id: string) => request<{ group: Group }>('GET', `/groups/${id}`).then((r) => r.group),
+  groupAccess: (id: string) => request<{ access: GroupAccess[] }>('GET', `/groups/${id}/access`).then((r) => r.access),
+  groupMembers: (id: string, where: { q?: string; page?: number }) =>
+    request<{ members: GroupMember[]; total: number }>('GET', `/groups/${id}/members?${params(where)}`),
   createGroup: (input: { name: string; description?: string }) =>
     request<{ group: Group }>('POST', '/groups', input).then((r) => r.group),
   updateGroup: (id: string, patch: { name?: string; description?: string }) =>
     request<{ group: Group }>('PATCH', `/groups/${id}`, patch).then((r) => r.group),
   deleteGroup: (id: string) => request<{ ok: true }>('DELETE', `/groups/${id}`),
-  addToGroup: (id: string, userId: string) =>
-    request<{ group: Group }>('PUT', `/groups/${id}/members/${userId}`).then((r) => r.group),
-  removeFromGroup: (id: string, userId: string) =>
-    request<{ group: Group }>('DELETE', `/groups/${id}/members/${userId}`).then((r) => r.group),
+  inviteToGroup: (id: string, userIds: string[], role: GroupRole) =>
+    request<{ invited: Person[] }>('POST', `/groups/${id}/invites`, { userIds, role }).then((r) => r.invited),
+  setGroupRole: (id: string, userId: string, role: GroupRole) =>
+    request<{ ok: true }>('PUT', `/groups/${id}/members/${userId}`, { role }),
+  removeFromGroup: (id: string, userId: string) => request<{ ok: true }>('DELETE', `/groups/${id}/members/${userId}`),
 
   /** Administrators get whole connectors, the others what ConnectorRef says. */
   connectors: () => request<{ enabled: boolean; connectors: (ConnectorRef & Partial<Connector>)[] }>('GET', '/connectors'),

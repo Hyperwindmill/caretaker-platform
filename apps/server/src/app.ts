@@ -43,9 +43,20 @@ import {
 } from './services/saved_searches.js';
 import { filterValues } from './services/filters.js';
 import { countInbox, getInbox, markRead, setItemRead } from './services/inbox.js';
-import { listPeople } from './services/people.js';
+import { findPeople, listPeople } from './services/people.js';
 import { listMembers, MEMBER_ROLES, updateMember } from './services/members.js';
-import { addToGroup, createGroup, deleteGroup, listGroups, removeFromGroup, updateGroup } from './services/groups.js';
+import {
+  createGroup,
+  deleteGroup,
+  getGroup,
+  groupAccess,
+  inviteToGroup,
+  listGroupMembers,
+  listGroups,
+  removeFromGroup,
+  setGroupRole,
+  updateGroup,
+} from './services/groups.js';
 import { getProjectAccess, grantAccess, revokeAccess, setProjectVisibility, type AccessKind } from './services/access.js';
 import { commentOnTask, editTask, sendNewText } from './services/task_actions.js';
 import {
@@ -164,6 +175,13 @@ async function body<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
   if (!parsed.success) {
     throw new HTTPException(400, { message: z.prettifyError(parsed.error) });
   }
+  return parsed.data;
+}
+
+/** The query string, checked. A parameter left empty is as if it were not there. */
+function query<T>(c: Context, schema: z.ZodType<T>): T {
+  const parsed = schema.safeParse(Object.fromEntries(Object.entries(c.req.query()).filter(([, v]) => v !== '')));
+  if (!parsed.success) throw new HTTPException(400, { message: z.prettifyError(parsed.error) });
   return parsed.data;
 }
 
@@ -656,14 +674,38 @@ export function createApp(opts: AppOptions) {
     return c.json({ people: await listPeople(c.get('db'), ws, projectId) });
   });
 
-  api.get('/members', async (c) => c.json({ members: await listMembers(c.get('db'), c.get('principal')) }));
+  // People to pick from; with a group, who is in it already is marked.
+  api.get('/people/search', async (c) => {
+    const { q, group } = query(c, z.object({ q: z.string().optional(), group: z.uuid().optional() }));
+    return c.json({ people: await findPeople(c.get('db'), c.get('principal'), q, group) });
+  });
+
+  const listQuery = z.object({ q: z.string().optional(), page: z.coerce.number().int().min(1).max(1_000_000).optional() });
+  const memberQuery = listQuery.extend({
+    role: z.enum(MEMBER_ROLES).optional(),
+    status: z.enum(['active', 'deactivated']).optional(),
+  });
+  api.get('/members', async (c) => {
+    const { status, ...filter } = query(c, memberQuery);
+    return c.json(await listMembers(c.get('db'), c.get('principal'), { ...filter, active: status && status === 'active' }));
+  });
   api.patch('/members/:id', async (c) => {
     const patch = await body(c, z.object({ role: z.enum(MEMBER_ROLES).optional(), active: z.boolean().optional() }));
     return c.json({ member: await updateMember(c.get('db'), actor(c), uuidParam(c.req.param('id')), patch) });
   });
 
   const groupInput = z.object({ name: z.string(), description: z.string().nullish() });
-  api.get('/groups', async (c) => c.json({ groups: await listGroups(c.get('db'), c.get('principal').workspaceId) }));
+  const groupQuery = listQuery.extend({ mine: z.enum(['true', 'false']).optional() });
+  api.get('/groups', async (c) => {
+    const { mine, ...filter } = query(c, groupQuery);
+    return c.json(await listGroups(c.get('db'), c.get('principal'), { ...filter, mine: mine === 'true' }));
+  });
+  api.get('/groups/:id', async (c) =>
+    c.json({ group: await getGroup(c.get('db'), c.get('principal'), uuidParam(c.req.param('id'))) }),
+  );
+  api.get('/groups/:id/access', async (c) =>
+    c.json({ access: await groupAccess(c.get('db'), c.get('principal'), uuidParam(c.req.param('id'))) }),
+  );
   api.post('/groups', async (c) =>
     c.json({ group: await createGroup(c.get('db'), actor(c), await body(c, groupInput)) }, 201),
   );
@@ -675,13 +717,23 @@ export function createApp(opts: AppOptions) {
     await deleteGroup(c.get('db'), actor(c), uuidParam(c.req.param('id')));
     return c.json({ ok: true });
   });
+  // Who is in the group. An invite puts people in it at once.
+  api.get('/groups/:id/members', async (c) =>
+    c.json(await listGroupMembers(c.get('db'), c.get('principal'), uuidParam(c.req.param('id')), query(c, listQuery))),
+  );
+  const groupRole = z.enum(['member', 'manager']);
+  api.post('/groups/:id/invites', async (c) => {
+    const { userIds, role } = await body(c, z.object({ userIds: z.array(z.uuid()).max(200), role: groupRole.optional() }));
+    return c.json({ invited: await inviteToGroup(c.get('db'), actor(c), uuidParam(c.req.param('id')), userIds, role) });
+  });
   api.put('/groups/:id/members/:userId', async (c) => {
-    const [id, userId] = [uuidParam(c.req.param('id')), uuidParam(c.req.param('userId'))];
-    return c.json({ group: await addToGroup(c.get('db'), actor(c), id, userId) });
+    const { role } = await body(c, z.object({ role: groupRole }));
+    await setGroupRole(c.get('db'), actor(c), uuidParam(c.req.param('id')), uuidParam(c.req.param('userId')), role);
+    return c.json({ ok: true });
   });
   api.delete('/groups/:id/members/:userId', async (c) => {
-    const [id, userId] = [uuidParam(c.req.param('id')), uuidParam(c.req.param('userId'))];
-    return c.json({ group: await removeFromGroup(c.get('db'), actor(c), id, userId) });
+    await removeFromGroup(c.get('db'), actor(c), uuidParam(c.req.param('id')), uuidParam(c.req.param('userId')));
+    return c.json({ ok: true });
   });
 
   api.get('/agents', async (c) => c.json({ agents: await listAgents(c.get('db'), c.get('principal').workspaceId) }));

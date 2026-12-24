@@ -183,6 +183,28 @@ describe('row-level security', () => {
     );
   });
 
+  it('lets only administrators change groups, and managers who is in theirs', async () => {
+    const [group, other] = await db.insert(groups).values([{ workspaceId: wsB, name: 'G1' }, { workspaceId: wsB, name: 'G2' }]).returning();
+    const [mara, nico] = await db
+      .insert(users)
+      .values(['Mara', 'Nico'].map((name) => ({ oidcIssuer: 'i', oidcSubject: name, name })))
+      .returning();
+    await db.insert(members).values([mara!, nico!].map((u) => ({ workspaceId: wsB, userId: u.id })));
+    await db.insert(groupMembers).values({ workspaceId: wsB, groupId: group!.id, userId: mara!.id, role: 'manager' });
+    const as = <T>(userId: string, fn: (tx: Db) => Promise<T>) => inWorkspace(db, { workspaceId: wsB, userId }, fn);
+    const join = (groupId: string, userId: string) => (tx: Db) => tx.insert(groupMembers).values({ workspaceId: wsB, groupId, userId });
+
+    await assert.rejects(as(nico!.id, join(group!.id, nico!.id)), pgError(/row-level security/));
+    await assert.rejects(as(mara!.id, join(other!.id, mara!.id)), pgError(/row-level security/));
+    await as(mara!.id, join(group!.id, nico!.id));
+    const promoted = await as(nico!.id, (tx) => tx.update(groupMembers).set({ role: 'manager' }).returning());
+    assert.equal(promoted.length, 0);
+    assert.equal((await as(nico!.id, (tx) => tx.select().from(groupMembers).where(sql`group_id = ${group!.id}`))).length, 2, 'everyone reads');
+    await assert.rejects(as(mara!.id, (tx) => tx.insert(groups).values({ workspaceId: wsB, name: 'x' })), pgError(/row-level security/));
+    assert.equal((await as(mara!.id, (tx) => tx.delete(groups).returning())).length, 0);
+    assert.equal((await as(mara!.id, (tx) => tx.delete(groupMembers).where(sql`user_id = ${nico!.id}`).returning())).length, 1);
+  });
+
   it('shows connectors and external tasks with their project, and never a token', async () => {
     const [zed] = await db.insert(users).values({ oidcIssuer: 'i', oidcSubject: 'zoe', name: 'Zoe' }).returning();
     await db.insert(members).values({ workspaceId: wsB, userId: zed.id });
