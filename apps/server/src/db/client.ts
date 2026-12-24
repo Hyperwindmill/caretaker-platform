@@ -28,17 +28,26 @@ export async function connectPostgres(url: string): Promise<{ db: Db; close: () 
 /** The handle inside a transaction. */
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
+/** Who a transaction works for: a person, or with `userId` null the tracker itself (an executor's poll). */
+export interface Scope {
+  workspaceId: string;
+  userId: string | null;
+}
+
 /**
- * Runs `fn` in a transaction confined to one workspace by Postgres
- * row-level security (drizzle/0001_row_level_security.sql): the transaction
- * switches to the caretaker_app role and sets app.workspace_id, so even a
- * query without a workspace filter sees and writes only that workspace.
+ * Runs `fn` in a transaction confined by Postgres row-level security to one
+ * workspace, and to what the person sees in it (drizzle/0001 and 0012): the
+ * transaction switches to the caretaker_app role and sets app.workspace_id
+ * and app.user_id, so even a query without a filter sees and writes only
+ * that workspace, without the private projects the person has no access to.
  * Every request made on behalf of a person goes through here.
  */
-export async function inWorkspace<T>(db: Db, workspaceId: string, fn: (tx: Tx) => Promise<T>): Promise<T> {
+export async function inWorkspace<T>(db: Db, scope: Scope, fn: (tx: Tx) => Promise<T>): Promise<T> {
   return db.transaction(async (tx) => {
     await tx.execute(sql`set local role caretaker_app`);
-    await tx.execute(sql`select set_config('app.workspace_id', ${workspaceId}, true)`);
+    await tx.execute(
+      sql`select set_config('app.workspace_id', ${scope.workspaceId}, true), set_config('app.user_id', ${scope.userId ?? 'tracker'}, true)`,
+    );
     return fn(tx);
   });
 }

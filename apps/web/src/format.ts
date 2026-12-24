@@ -1,4 +1,4 @@
-import type { Priority, TaskStatus } from './api';
+import type { Priority, TaskStatus, User } from './api';
 
 /** Status colours, the same as caretaker's task views. */
 export const STATUS_COLORS: Record<TaskStatus, string> = {
@@ -27,6 +27,8 @@ export const PRIORITY_LABELS: Record<Priority, string> = {
   low: 'Low',
   none: 'No priority',
 };
+
+export const ROLE_LABELS: Record<User['role'], string> = { admin: 'Administrator', member: 'Member', viewer: 'Viewer' };
 
 /** "just now", "5 min ago", "3 h ago", "yesterday", else a short date. */
 export function relativeTime(iso: string, now: Date = new Date()): string {

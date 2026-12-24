@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { members, sessions, users, workspaces } from '../db/schema.js';
 import { newSecret, sha256 } from '../auth/crypto.js';
@@ -12,7 +12,7 @@ export interface Principal {
   email: string | null;
   name: string;
   workspaceId: string;
-  role: 'owner' | 'member' | 'viewer';
+  role: 'admin' | 'member' | 'viewer';
 }
 
 /**
@@ -36,7 +36,7 @@ function displayName(claims: OidcClaims): string {
 
 /**
  * Finds or creates the user behind verified OIDC claims. The very first
- * person to sign in creates the default workspace and owns it; everyone after
+ * person to sign in creates the default workspace and administers it; everyone after
  * joins it as a member (single workspace in the MVP interface).
  */
 export async function provisionUser(db: Db, claims: OidcClaims, allowList: string[]): Promise<string> {
@@ -49,13 +49,19 @@ export async function provisionUser(db: Db, claims: OidcClaims, allowList: strin
       .update(users)
       .set({ email: claims.email ?? existing.email, name: displayName(claims), lastLoginAt: new Date() })
       .where(eq(users.id, existing.id));
+    const [active] = await db
+      .select({ workspaceId: members.workspaceId })
+      .from(members)
+      .where(and(eq(members.userId, existing.id), isNull(members.deactivatedAt)))
+      .limit(1);
+    if (!active) throw new ServiceError(403, 'This account was deactivated');
     return existing.id;
   }
   if (!isAllowed(claims, allowList)) {
     throw new ServiceError(403, 'This account is not allowed to sign in to this tracker');
   }
   return db.transaction(async (tx) => {
-    // Serialises first logins, so two people cannot both become the first owner.
+    // Serialises first logins, so two people cannot both become the first administrator.
     await tx.execute(sql`select pg_advisory_xact_lock(4242)`);
     const [user] = await tx
       .insert(users)
@@ -68,10 +74,10 @@ export async function provisionUser(db: Db, claims: OidcClaims, allowList: strin
       })
       .returning();
     let [ws] = await tx.select().from(workspaces).orderBy(asc(workspaces.createdAt)).limit(1);
-    let role: 'owner' | 'member' = 'member';
+    let role: 'admin' | 'member' = 'member';
     if (!ws) {
       [ws] = await tx.insert(workspaces).values({ name: 'Default', slug: 'default' }).returning();
-      role = 'owner';
+      role = 'admin';
     }
     await tx.insert(members).values({ workspaceId: ws.id, userId: user.id, role });
     return user.id;
@@ -102,6 +108,7 @@ export async function closeSession(db: Db, token: string): Promise<string | null
 /**
  * The person behind a session cookie, with their workspace. In the MVP a
  * user belongs to one workspace; the oldest membership wins if there are more.
+ * A deactivated person has none, so an open session stops at once.
  */
 export async function principalForSession(db: Db, token: string): Promise<Principal | null> {
   const rows = await db
@@ -115,7 +122,7 @@ export async function principalForSession(db: Db, token: string): Promise<Princi
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .innerJoin(members, eq(members.userId, users.id))
-    .where(and(eq(sessions.tokenHash, sha256(token)), gt(sessions.expiresAt, new Date())))
+    .where(and(eq(sessions.tokenHash, sha256(token)), gt(sessions.expiresAt, new Date()), isNull(members.deactivatedAt)))
     .orderBy(members.createdAt)
     .limit(1);
   return rows[0] ?? null;

@@ -68,7 +68,7 @@ describe('tracker API', () => {
     cookie = session!;
     const me = await call('GET', '/api/auth/me');
     assert.equal(me.json.user.name, 'Ada');
-    assert.equal(me.json.user.role, 'owner', 'the first person to sign in owns the workspace');
+    assert.equal(me.json.user.role, 'admin', 'the first person to sign in administers the workspace');
   });
 
   it('refuses a callback without the pending login cookie or with a bad code', async () => {

@@ -11,6 +11,8 @@ import { ProjectsPage } from './pages/ProjectsPage';
 import { ExecutorsPage } from './pages/ExecutorsPage';
 import { TokensPage } from './pages/TokensPage';
 import { AgentsPage } from './pages/AgentsPage';
+import { UsersPage } from './pages/UsersPage';
+import { GroupsPage } from './pages/GroupsPage';
 
 export function App() {
   const location = useLocation();
@@ -36,6 +38,8 @@ export function App() {
         <Route path="/tasks/:key" element={<TaskPage />} />
         <Route path="/projects" element={<ProjectsPage />} />
         <Route path="/projects/:slug" element={<TasksPage />} />
+        <Route path="/users" element={<UsersPage user={me.data.user} />} />
+        <Route path="/groups" element={<GroupsPage user={me.data.user} />} />
         <Route path="/executors" element={<ExecutorsPage publicUrl={me.data.publicUrl} />} />
         <Route path="/agents" element={<AgentsPage />} />
         <Route path="/tokens" element={<TokensPage />} />

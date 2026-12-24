@@ -14,7 +14,6 @@ export function NewTaskPage() {
   const [params] = useSearchParams();
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
-  const people = useQuery({ queryKey: ['people'], queryFn: api.people });
   const [projectSlug, setProjectSlug] = useState(params.get('project') ?? '');
   const [title, setTitle] = useState('');
   const [objective, setObjective] = useState('');
@@ -26,6 +25,11 @@ export function NewTaskPage() {
   const navigate = useNavigate();
   const slug = projectSlug || projects.data?.[0]?.slug || '';
   const project = projects.data?.find((p) => p.slug === slug);
+  const people = useQuery({
+    queryKey: ['people', { project: slug }],
+    queryFn: () => api.people({ project: slug }),
+    enabled: !!slug,
+  });
   const back = params.get('project') ? `/projects/${params.get('project')}` : '/tasks';
 
   const create = useMutation({
@@ -97,7 +101,11 @@ export function NewTaskPage() {
             <div className="props">
               <span className="props__key">Project</span>
               <span className="props__value">
-                <select className="select select--inline" value={slug} onChange={(e) => setProjectSlug(e.target.value)}>
+                <select className="select select--inline" value={slug} onChange={(e) => {
+                    setProjectSlug(e.target.value);
+                    // Who was chosen may not see the other project.
+                    setPersonId('');
+                  }}>
                   {projects.data?.map((p) => (
                     <option key={p.id} value={p.slug}>
                       {p.name}

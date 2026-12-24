@@ -8,8 +8,10 @@ export interface User {
   email: string;
   name: string;
   workspaceId: string;
-  role: 'owner' | 'member' | 'viewer';
+  role: 'admin' | 'member' | 'viewer';
 }
+
+export type ProjectVisibility = 'workspace' | 'private';
 
 export interface Project {
   id: string;
@@ -29,6 +31,8 @@ export interface Project {
   defaultAgentId: string | null;
   nextTaskSeq: number;
   archived: boolean;
+  /** Private: only the people and groups given access see it, and the administrators. */
+  visibility: ProjectVisibility;
   createdAt: string;
   updatedAt: string;
 }
@@ -111,6 +115,41 @@ export interface Quote {
 export interface Person {
   id: string;
   name: string;
+}
+
+/** A person as the Users page shows them. */
+export interface Member extends Person {
+  /** Only administrators get it. */
+  email: string | null;
+  role: User['role'];
+  active: boolean;
+  lastLoginAt: string | null;
+  joinedAt: string;
+  groups: { id: string; name: string }[];
+}
+
+export interface Group {
+  id: string;
+  name: string;
+  description: string | null;
+  members: Person[];
+}
+
+export type ProjectRole = 'member' | 'manager';
+
+export interface AccessEntry {
+  kind: 'user' | 'group';
+  id: string;
+  name: string;
+  role: ProjectRole;
+  active: boolean;
+}
+
+export interface ProjectAccess {
+  visibility: ProjectVisibility;
+  /** Whether the signed-in person may change it. */
+  canManage: boolean;
+  entries: AccessEntry[];
 }
 
 export interface BlockedTask {
@@ -217,8 +256,19 @@ export const api = {
 
   projects: () => request<{ projects: Project[] }>('GET', '/projects').then((r) => r.projects),
   project: (slug: string) => request<{ project: Project }>('GET', `/projects/${slug}`).then((r) => r.project),
-  createProject: (input: { slug: string; name: string; description?: string; repositoryUrl?: string }) =>
+  createProject: (input: { slug: string; name: string; description?: string; repositoryUrl?: string; visibility?: ProjectVisibility }) =>
     request<{ project: Project }>('POST', '/projects', input).then((r) => r.project),
+
+  projectAccess: (slug: string) =>
+    request<{ access: ProjectAccess }>('GET', `/projects/${slug}/access`).then((r) => r.access),
+  setVisibility: (slug: string, visibility: ProjectVisibility) =>
+    request<{ access: ProjectAccess }>('PUT', `/projects/${slug}/visibility`, { visibility }).then((r) => r.access),
+  grantAccess: (slug: string, who: Pick<AccessEntry, 'kind' | 'id' | 'role'>) =>
+    request<{ access: ProjectAccess }>('PUT', `/projects/${slug}/access/${who.kind}/${who.id}`, { role: who.role }).then(
+      (r) => r.access,
+    ),
+  revokeAccess: (slug: string, who: Pick<AccessEntry, 'kind' | 'id'>) =>
+    request<{ access: ProjectAccess }>('DELETE', `/projects/${slug}/access/${who.kind}/${who.id}`).then((r) => r.access),
 
   tasks: (params: TaskQuery & { project?: string }) =>
     request<{ tasks: Task[] }>(
@@ -274,7 +324,23 @@ export const api = {
   inboxCount: () => request<{ count: number }>('GET', '/inbox/count').then((r) => r.count),
   setInboxRead: (id: string, read: boolean) => request<{ ok: true }>('PUT', `/inbox/${id}`, { read }),
   readAllInbox: () => request<{ ok: true }>('POST', '/inbox/read-all'),
-  people: () => request<{ people: Person[] }>('GET', '/people').then((r) => r.people),
+  /** Active people; with a project or a task, only those who see it. */
+  people: (where: { project?: string; task?: string } = {}) =>
+    request<{ people: Person[] }>('GET', `/people?${new URLSearchParams(where)}`).then((r) => r.people),
+
+  members: () => request<{ members: Member[] }>('GET', '/members').then((r) => r.members),
+  updateMember: (id: string, patch: { role?: 'admin' | 'member'; active?: boolean }) =>
+    request<{ member: Member }>('PATCH', `/members/${id}`, patch).then((r) => r.member),
+  groups: () => request<{ groups: Group[] }>('GET', '/groups').then((r) => r.groups),
+  createGroup: (input: { name: string; description?: string }) =>
+    request<{ group: Group }>('POST', '/groups', input).then((r) => r.group),
+  updateGroup: (id: string, patch: { name?: string; description?: string }) =>
+    request<{ group: Group }>('PATCH', `/groups/${id}`, patch).then((r) => r.group),
+  deleteGroup: (id: string) => request<{ ok: true }>('DELETE', `/groups/${id}`),
+  addToGroup: (id: string, userId: string) =>
+    request<{ group: Group }>('PUT', `/groups/${id}/members/${userId}`).then((r) => r.group),
+  removeFromGroup: (id: string, userId: string) =>
+    request<{ group: Group }>('DELETE', `/groups/${id}/members/${userId}`).then((r) => r.group),
 
   agents: () => request<{ agents: Agent[] }>('GET', '/agents').then((r) => r.agents),
   executors: () => request<{ executors: Executor[] }>('GET', '/executors').then((r) => r.executors),

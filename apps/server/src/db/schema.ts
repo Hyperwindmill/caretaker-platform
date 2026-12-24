@@ -14,6 +14,7 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -37,13 +38,18 @@ const updatedAt = () => timestamp('updated_at', { withTimezone: true }).notNull(
 
 export const taskStatus = pgEnum('task_status', TASK_STATUS_VALUES);
 export const taskMessageType = pgEnum('task_message_type', TASK_MESSAGE_TYPES);
-export const memberRole = pgEnum('member_role', ['owner', 'member', 'viewer']);
+/** An admin manages people, groups and access, and sees every project. The tracker decides it, never a claim of the identity provider. */
+export const memberRole = pgEnum('member_role', ['admin', 'member', 'viewer']);
 export const actorKind = pgEnum('actor_kind', ['user', 'agent', 'executor', 'system']);
 export const taskPriority = pgEnum('task_priority', ['none', 'low', 'medium', 'high', 'urgent']);
 export const executorKind = pgEnum('executor_kind', ['caretaker', 'board', 'claude_project', 'other']);
 export const taskLinkType = pgEnum('task_link_type', ['depends_on', 'relates_to']);
 /** Why something is in a person's inbox. */
 export const inboxKind = pgEnum('inbox_kind', ['quote', 'mention', 'assigned', 'comment', 'done', 'problem']);
+/** Who sees a project: everyone in the workspace, or only who has access to it. */
+export const projectVisibility = pgEnum('project_visibility', ['workspace', 'private']);
+/** A manager also decides who sees the project. */
+export const projectRole = pgEnum('project_role', ['member', 'manager']);
 export const envelopeState = pgEnum('envelope_state', ['queued', 'offered', 'done']);
 
 // --- Tenancy and people ---------------------------------------------------
@@ -84,9 +90,48 @@ export const members = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     role: memberRole('role').notNull().default('member'),
+    /** Set: the person cannot sign in and their tokens do not work. Their name stays on what they did. */
+    deactivatedAt: timestamp('deactivated_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [primaryKey({ columns: [t.workspaceId, t.userId] })],
+);
+
+/** People given access to projects together. */
+export const groups = pgTable(
+  'groups',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('groups_workspace_name_idx').on(t.workspaceId, sql`lower(${t.name})`)],
+);
+
+export const groupMembers = pgTable(
+  'group_members',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    groupId: uuid('group_id')
+      .notNull()
+      .references(() => groups.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.groupId, t.userId] }),
+    foreignKey({
+      name: 'group_members_member_fk',
+      columns: [t.workspaceId, t.userId],
+      foreignColumns: [members.workspaceId, members.userId],
+    }).onDelete('cascade'),
+    index('group_members_user_idx').on(t.userId),
+  ],
 );
 
 /** Browser sessions. Only the SHA-256 of the cookie value is stored. */
@@ -213,10 +258,46 @@ export const projects = pgTable(
     /** High-water mark: task numbers are never reused, even after deletion. */
     nextTaskSeq: integer('next_task_seq').notNull().default(1),
     archived: boolean('archived').notNull().default(false),
+    /** Enforced by the row-level security policies, on the project and all it holds. */
+    visibility: projectVisibility('visibility').notNull().default('workspace'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [uniqueIndex('projects_workspace_slug_idx').on(t.workspaceId, t.slug)],
+);
+
+/**
+ * Who sees a private project, and who manages the access to any project: a
+ * person or a group per row. Administrators need no row.
+ */
+export const projectAccess = pgTable(
+  'project_access',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id'),
+    groupId: uuid('group_id').references(() => groups.id, { onDelete: 'cascade' }),
+    role: projectRole('role').notNull().default('member'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('project_access_user_idx').on(t.projectId, t.userId),
+    uniqueIndex('project_access_group_idx').on(t.projectId, t.groupId),
+    foreignKey({
+      name: 'project_access_workspace_fk',
+      columns: [t.workspaceId],
+      foreignColumns: [workspaces.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'project_access_member_fk',
+      columns: [t.workspaceId, t.userId],
+      foreignColumns: [members.workspaceId, members.userId],
+    }).onDelete('cascade'),
+    check('project_access_one_subject', sql`num_nonnulls(${t.userId}, ${t.groupId}) = 1`),
+  ],
 );
 
 /**

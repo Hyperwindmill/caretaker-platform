@@ -2,7 +2,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from 'drizzle-orm';
 import { inWorkspace, type Db } from './client.js';
-import { executors, inboxItems, members, projectExecutors, projects, sessions, taskMessages, taskLinks, tasks, users, workspaces } from './schema.js';
+import { executors, groupMembers, groups, inboxItems, members, projectAccess, projectExecutors, projects, sessions, taskMessages, taskLinks, tasks, users, workspaces } from './schema.js';
 import { createTestDb } from '../test/db.js';
 
 /** Drizzle wraps the driver error: match on the Postgres message underneath. */
@@ -21,8 +21,8 @@ describe('row-level security', () => {
     const [ua] = await db.insert(users).values({ oidcIssuer: 'i', oidcSubject: 'a', name: 'Alice' }).returning();
     const [ub] = await db.insert(users).values({ oidcIssuer: 'i', oidcSubject: 'b', name: 'Bruno' }).returning();
     await db.insert(members).values([
-      { workspaceId: wsA, userId: ua.id, role: 'owner' },
-      { workspaceId: wsB, userId: ub.id, role: 'owner' },
+      { workspaceId: wsA, userId: ua.id, role: 'admin' },
+      { workspaceId: wsB, userId: ub.id, role: 'admin' },
     ]);
     await db.insert(projects).values([
       { workspaceId: wsA, slug: 'alpha', name: 'Alpha' },
@@ -32,35 +32,35 @@ describe('row-level security', () => {
   after(() => close());
 
   it('shows only the current workspace, even without a filter', async () => {
-    const seen = await inWorkspace(db, wsA, (tx) => tx.select().from(projects));
+    const seen = await inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.select().from(projects));
     assert.deepEqual(seen.map((p) => p.slug), ['alpha']);
-    const ws = await inWorkspace(db, wsB, (tx) => tx.select().from(workspaces));
+    const ws = await inWorkspace(db, { workspaceId: wsB, userId: null }, (tx) => tx.select().from(workspaces));
     assert.deepEqual(ws.map((w) => w.slug), ['b']);
   });
 
   it('shows only the people of the current workspace', async () => {
-    const people = await inWorkspace(db, wsA, (tx) => tx.select().from(users));
+    const people = await inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.select().from(users));
     assert.deepEqual(people.map((u) => u.name), ['Alice']);
   });
 
   it('refuses writes into another workspace', async () => {
     await assert.rejects(
-      inWorkspace(db, wsA, (tx) => tx.insert(projects).values({ workspaceId: wsB, slug: 'sneaky', name: 'x' })),
+      inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.insert(projects).values({ workspaceId: wsB, slug: 'sneaky', name: 'x' })),
       pgError(/row-level security/),
     );
   });
 
   it('cannot touch rows of another workspace', async () => {
-    await inWorkspace(db, wsA, (tx) => tx.update(projects).set({ name: 'Hacked' }));
-    await inWorkspace(db, wsA, (tx) => tx.delete(projects).where(sql`true`));
+    await inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.update(projects).set({ name: 'Hacked' }));
+    await inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.delete(projects).where(sql`true`));
     const [beta] = await db.select().from(projects).where(sql`slug = 'beta'`);
     assert.equal(beta.name, 'Beta');
   });
 
   it('never sees sessions, and cannot write people', async () => {
-    await assert.rejects(inWorkspace(db, wsA, (tx) => tx.select().from(sessions)), pgError(/permission denied/));
+    await assert.rejects(inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.select().from(sessions)), pgError(/permission denied/));
     await assert.rejects(
-      inWorkspace(db, wsA, (tx) => tx.insert(users).values({ oidcIssuer: 'i', oidcSubject: 'x', name: 'X' })),
+      inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.insert(users).values({ oidcIssuer: 'i', oidcSubject: 'x', name: 'X' })),
       pgError(/permission denied/),
     );
   });
@@ -75,10 +75,10 @@ describe('row-level security', () => {
       ])
       .returning();
     await db.insert(projectExecutors).values({ workspaceId: wsB, projectId: beta.id, executorId: ex.id, executorProjectId: 'b' });
-    assert.equal((await inWorkspace(db, wsA, (tx) => tx.select().from(projectExecutors))).length, 0);
-    assert.equal((await inWorkspace(db, wsB, (tx) => tx.select().from(projectExecutors))).length, 1);
+    assert.equal((await inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.select().from(projectExecutors))).length, 0);
+    assert.equal((await inWorkspace(db, { workspaceId: wsB, userId: null }, (tx) => tx.select().from(projectExecutors))).length, 1);
     await assert.rejects(
-      inWorkspace(db, wsA, (tx) =>
+      inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) =>
         tx.insert(projectExecutors).values({ workspaceId: wsB, projectId: beta.id, executorId: ex2.id, executorProjectId: 'x' }),
       ),
       pgError(/row-level security/),
@@ -92,10 +92,10 @@ describe('row-level security', () => {
       .values([1, 2, 3].map((seq) => ({ workspaceId: wsB, projectId: beta.id, key: `beta-${seq}`, seq, title: 'x' })))
       .returning();
     await db.insert(taskLinks).values({ workspaceId: wsB, taskId: one.id, linkedTaskId: two.id, type: 'depends_on' });
-    assert.equal((await inWorkspace(db, wsA, (tx) => tx.select().from(taskLinks))).length, 0);
-    assert.equal((await inWorkspace(db, wsB, (tx) => tx.select().from(taskLinks))).length, 1);
+    assert.equal((await inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.select().from(taskLinks))).length, 0);
+    assert.equal((await inWorkspace(db, { workspaceId: wsB, userId: null }, (tx) => tx.select().from(taskLinks))).length, 1);
     await assert.rejects(
-      inWorkspace(db, wsA, (tx) =>
+      inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) =>
         tx.insert(taskLinks).values({ workspaceId: wsB, taskId: one.id, linkedTaskId: three.id, type: 'relates_to' }),
       ),
       pgError(/row-level security/),
@@ -112,10 +112,59 @@ describe('row-level security', () => {
       .returning();
     const item = (messageId: string) => ({ workspaceId: wsB, userId: bruno.id, taskId: task.id, messageId, kind: 'mention' as const });
     await db.insert(inboxItems).values(item(messages[0].id));
-    assert.equal((await inWorkspace(db, wsA, (tx) => tx.select().from(inboxItems))).length, 0);
-    assert.equal((await inWorkspace(db, wsB, (tx) => tx.select().from(inboxItems))).length, 1);
+    assert.equal((await inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.select().from(inboxItems))).length, 0);
+    assert.equal((await inWorkspace(db, { workspaceId: wsB, userId: null }, (tx) => tx.select().from(inboxItems))).length, 1);
     await assert.rejects(
-      inWorkspace(db, wsA, (tx) => tx.insert(inboxItems).values(item(messages[1].id))),
+      inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.insert(inboxItems).values(item(messages[1].id))),
+      pgError(/row-level security/),
+    );
+  });
+
+  it('hides a private project and what it holds, whoever forgets to filter', async () => {
+    const [zed] = await db.insert(users).values({ oidcIssuer: 'i', oidcSubject: 'z', name: 'Zed' }).returning();
+    await db.insert(members).values({ workspaceId: wsB, userId: zed.id });
+    const [hidden] = await db.insert(projects).values({ workspaceId: wsB, slug: 'hidden', name: 'Hidden', visibility: 'private' }).returning();
+    const [task] = await db.insert(tasks).values({ workspaceId: wsB, projectId: hidden.id, key: 'hidden-1', seq: 1, title: 'x' }).returning();
+    await db.insert(taskMessages).values({ workspaceId: wsB, taskId: task.id, n: 1, type: 'chat', authorKind: 'user', content: 'x' });
+    const seen = (userId: string | null) =>
+      inWorkspace(db, { workspaceId: wsB, userId }, async (tx) => [
+        (await tx.select().from(projects)).filter((p) => p.id === hidden.id).length,
+        (await tx.select().from(tasks)).filter((t) => t.id === task.id).length,
+        (await tx.select().from(taskMessages)).filter((m) => m.taskId === task.id).length,
+      ]);
+    assert.deepEqual(await seen(zed.id), [0, 0, 0]);
+    assert.deepEqual(await seen(null), [1, 1, 1], 'the tracker itself');
+    await assert.rejects(
+      inWorkspace(db, { workspaceId: wsB, userId: zed.id }, (tx) =>
+        tx.insert(tasks).values({ workspaceId: wsB, projectId: hidden.id, key: 'hidden-2', seq: 2, title: 'x' }),
+      ),
+      pgError(/row-level security/),
+    );
+    await db.insert(projectAccess).values({ workspaceId: wsB, projectId: hidden.id, userId: zed.id });
+    assert.deepEqual(await seen(zed.id), [1, 1, 1]);
+    // Without a person set, a private project stays hidden.
+    const unset = await db.transaction(async (tx) => {
+      await tx.execute(sql`set local role caretaker_app`);
+      await tx.execute(sql`select set_config('app.workspace_id', ${wsB}, true)`);
+      return tx.select().from(projects);
+    });
+    assert.deepEqual(unset.map((p) => p.slug), ['beta']);
+  });
+
+  it('keeps groups and access inside their workspace', async () => {
+    const [group] = await db.insert(groups).values({ workspaceId: wsB, name: 'Design' }).returning();
+    const [bruno] = await db.select().from(users).where(sql`name = 'Bruno'`);
+    const [beta] = await db.select().from(projects).where(sql`slug = 'beta'`);
+    await db.insert(groupMembers).values({ workspaceId: wsB, groupId: group.id, userId: bruno.id });
+    await db.insert(projectAccess).values({ workspaceId: wsB, projectId: beta.id, groupId: group.id });
+    const rows = await inWorkspace(db, { workspaceId: wsA, userId: null }, async (tx) => [
+      ...(await tx.select().from(groups)),
+      ...(await tx.select().from(groupMembers)),
+      ...(await tx.select().from(projectAccess)),
+    ]);
+    assert.equal(rows.length, 0);
+    await assert.rejects(
+      inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.insert(groups).values({ workspaceId: wsB, name: 'x' })),
       pgError(/row-level security/),
     );
   });

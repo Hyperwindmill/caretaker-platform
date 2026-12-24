@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, or, sql } from 'drizzle-orm';
 import type { Db, Tx } from '../db/client.js';
 import { taskLinks, taskMessages, tasks } from '../db/schema.js';
 import type { TaskStatus } from '../protocol/index.js';
@@ -71,20 +71,12 @@ async function lockLinks(tx: Tx, workspaceId: string) {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`task_links:${workspaceId}`}, 0))`);
 }
 
-/** Whether `from` depends on `to`, directly or through other tasks. */
+/** Whether `from` depends on `to`, directly or through other tasks, also those this person does not see. */
 async function dependsOn(tx: Tx, from: string, to: string): Promise<boolean> {
-  const seen = new Set([from]);
-  let level = [from];
-  while (level.length) {
-    const rows = await tx
-      .select({ id: taskLinks.linkedTaskId })
-      .from(taskLinks)
-      .where(and(eq(taskLinks.type, 'depends_on'), inArray(taskLinks.taskId, level)));
-    level = [...new Set(rows.map((r) => r.id))].filter((id) => !seen.has(id));
-    if (level.includes(to)) return true;
-    for (const id of level) seen.add(id);
-  }
-  return false;
+  const [row] = await tx
+    .select({ found: sql<boolean>`task_depends_on(${from}, ${to})` })
+    .from(sql`(values (1)) as one`);
+  return row.found;
 }
 
 /**

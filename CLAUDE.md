@@ -68,11 +68,26 @@ pnpm workspace, Node 26, TypeScript, ESM.
   data has `workspace_id` and a row-level security policy
   (`drizzle/0001_row_level_security.sql`). Requests on behalf of a person run
   through `inWorkspace()`: one transaction as role `caretaker_app` with
-  `app.workspace_id` set. A new team table needs `workspace_id`, a grant to
+  `app.workspace_id` and `app.user_id` set (`userId: null` is the tracker
+  itself, for polls). A new team table needs `workspace_id`, a grant to
   `caretaker_app` and a policy in a new migration, plus a case in
   `src/db/rls.test.ts`. Only sign-in, session lookup and the executor
   token lookup run outside `inWorkspace`, as the owner role; a poll then runs
   inside the executor's workspace.
+- **Project visibility is enforced there too** (`drizzle/0012`). A project is
+  open to the workspace (default) or `private`: seen by administrators and by
+  the people and groups in `project_access`. A table that hangs from a project
+  or a task gets a policy that looks at its parent, as `tasks` and
+  `task_messages` do. What is hidden answers 404. Assignees and mentions come
+  from `listPeople(…, projectId)`. What must look past visibility (the
+  dependency loop check) is a `SECURITY DEFINER` function that says no names.
+- **Roles are the tracker's own** (`members.role`), never read from a claim of
+  the identity provider: `admin` manages people and groups and sees every
+  project, `member` is everyone else (`viewer` is in the enum, not enforced
+  and not offered). The workspace always keeps an active administrator. A
+  project's `manager`s (its creator, and who they name) decide who sees it.
+  People are deactivated, never deleted. People, groups and access are changed
+  in the web interface only, not through MCP.
 - **Ownership in protocol v1.** The tracker owns title, objective, priority,
   labels, assignment. The executor owns status, checklist, branch and cycle
   messages; the tracker only mirrors them. Do not make those editable in the
@@ -104,7 +119,7 @@ pnpm workspace, Node 26, TypeScript, ESM.
   executor and personal tokens are created only from the web UI.
 - **Authentication is generic OIDC** (`openid-client`, code + PKCE). No
   provider-specific code. Identity is issuer + subject, never email.
-  The first person to sign in owns the workspace.
+  The first person to sign in administers the workspace.
 - **Custom fields** (`custom_fields`, `task_custom_values`) add to the primary
   task fields and never replace them. Not exposed yet.
 

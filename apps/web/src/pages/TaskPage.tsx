@@ -34,7 +34,7 @@ export function TaskPage() {
   const [target, setTarget] = useState('');
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
   const [editing, setEditing] = useState<false | 'title' | 'objective'>(false);
-  const people = useQuery({ queryKey: ['people'], queryFn: api.people });
+  const people = useQuery({ queryKey: ['people', { task: key }], queryFn: () => api.people({ task: key }) });
   const [order, setOrder] = useTimelineOrder();
   const [quote, setQuote] = useState<Quote | null>(null);
   // Quoting the same message twice still moves to the composer.
@@ -278,6 +278,10 @@ export function TaskPage() {
                   onChange={(e) => update.mutate({ assigneeUserId: e.target.value || null })}
                 >
                   <option value="">Unassigned</option>
+                  {/* Assigned before losing the project, or deactivated since. */}
+                  {t.assigneeUserId && people.data && !people.data.some((p) => p.id === t.assigneeUserId) && (
+                    <option value={t.assigneeUserId}>{t.assigneeUserName} (no access)</option>
+                  )}
                   {people.data?.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}

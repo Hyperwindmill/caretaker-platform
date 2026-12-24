@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { FolderKanban, GitBranch, Plus } from 'lucide-react';
+import { FolderKanban, GitBranch, Lock, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../api';
@@ -30,6 +30,7 @@ export function ProjectsPage() {
               <Link key={p.id} to={`/projects/${p.slug}`} className="card">
                 <div className="card__title">
                   <FolderKanban size={16} color="var(--accent-cyan)" /> {p.name}
+                  {p.visibility === 'private' && <Lock size={13} className="faint" aria-label="Private" />}
                   <span className="task-key" style={{ marginLeft: 'auto' }}>
                     {p.slug}
                   </span>

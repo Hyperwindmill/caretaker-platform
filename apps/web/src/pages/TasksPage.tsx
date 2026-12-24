@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, type TaskStatus } from '../api';
 import { ExecutorBinding } from '../components/ExecutorBinding';
+import { ProjectAccessButton } from '../components/ProjectAccess';
 import { PriorityLabel, Progress, StatusBadge } from '../components/bits';
 import { fullTime, relativeTime, STATUS_COLORS, STATUS_ORDER } from '../format';
 
@@ -29,6 +30,9 @@ export function TasksPage() {
   const toggle = (s: TaskStatus) =>
     setStatuses((cur) => (cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s]));
 
+  // Not found, or private and not for this person: the same answer.
+  if (slug && project.error) return <div className="empty">{project.error.message}</div>;
+
   const title = slug ? (project.data?.name ?? slug) : 'All tasks';
 
   return (
@@ -43,6 +47,7 @@ export function TasksPage() {
           <h1 className="topbar__title">{title}</h1>
         </div>
         <div className="topbar__actions">
+          {project.data && <ProjectAccessButton key={project.data.id} project={project.data} />}
           {project.data && <ExecutorBinding project={project.data} />}
           <div className="search">
             <Search size={14} className="search__icon" />

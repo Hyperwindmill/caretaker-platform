@@ -78,6 +78,20 @@
       "when": 1797900083464,
       "tag": "0010_inbox_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798076262080,
+      "tag": "0011_project_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798076262679,
+      "tag": "0012_project_access_rls",
+      "breakpoints": true
     }
   ]
 }

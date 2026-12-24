@@ -30,6 +30,9 @@ import {
 import { createTask, getTask, listMessages, listTasks, parseStatuses, PRIORITIES, setTaskStatus } from './services/tasks.js';
 import { countInbox, getInbox, markRead, setItemRead } from './services/inbox.js';
 import { listPeople } from './services/people.js';
+import { listMembers, MEMBER_ROLES, updateMember } from './services/members.js';
+import { addToGroup, createGroup, deleteGroup, listGroups, removeFromGroup, updateGroup } from './services/groups.js';
+import { getProjectAccess, grantAccess, revokeAccess, setProjectVisibility, type AccessKind } from './services/access.js';
 import { commentOnTask, editTask } from './services/task_actions.js';
 import { setTaskChecklist } from './services/checklist.js';
 import { linkTasks, listTaskLinks, TASK_RELATIONS, unlinkTasks } from './services/links.js';
@@ -76,8 +79,9 @@ const projectCreate = z.object({
   description: z.string().nullish(),
   repositoryUrl: z.string().nullish(),
   defaultBranch: z.string().nullish(),
+  visibility: z.enum(['workspace', 'private']).optional(),
 });
-const projectPatch = projectCreate.omit({ slug: true }).partial().extend({ archived: z.boolean().optional() });
+const projectPatch = projectCreate.omit({ slug: true, visibility: true }).partial().extend({ archived: z.boolean().optional() });
 const taskCreate = z.object({
   title: z.string(),
   objective: z.string().optional(),
@@ -221,14 +225,14 @@ export function createApp(opts: AppOptions) {
   // --- Session-authenticated API --------------------------------------------
 
   // Every API request on behalf of a person runs in one transaction confined
-  // to their workspace by row-level security (see inWorkspace). The session
+  // to what they see in their workspace by row-level security (see inWorkspace). The session
   // lookup itself happens before, as the owner role.
   const requireSession: MiddlewareHandler<Env> = async (c, next) => {
     const token = getCookie(c, SESSION_COOKIE);
     const principal = token ? await principalForSession(db, token) : null;
     if (!principal) return c.json({ error: 'Not signed in' }, 401);
     c.set('principal', principal);
-    await inWorkspace(db, principal.workspaceId, async (tx) => {
+    await inWorkspace(db, principal, async (tx) => {
       c.set('db', tx as unknown as Db);
       await next();
       // A handler that failed has already been answered by onError: roll back.
@@ -274,6 +278,29 @@ export function createApp(opts: AppOptions) {
   api.patch('/projects/:slug', async (c) => {
     await updateProject(c.get('db'), actor(c), c.req.param('slug'), await body(c, projectPatch));
     return c.json({ project: await getProjectView(c.get('db'), c.get('principal').workspaceId, c.req.param('slug')) });
+  });
+
+  // Who sees the project: people and groups, each a member or a manager.
+  const accessKind = (c: Context<Env>): AccessKind => {
+    const kind = c.req.param('kind');
+    if (kind !== 'user' && kind !== 'group') throw new HTTPException(404, { message: 'Not found' });
+    return kind;
+  };
+  api.get('/projects/:slug/access', async (c) =>
+    c.json({ access: await getProjectAccess(c.get('db'), c.get('principal'), c.req.param('slug')) }),
+  );
+  api.put('/projects/:slug/visibility', async (c) => {
+    const { visibility } = await body(c, z.object({ visibility: z.enum(['workspace', 'private']) }));
+    return c.json({ access: await setProjectVisibility(c.get('db'), actor(c), c.req.param('slug'), visibility) });
+  });
+  api.put('/projects/:slug/access/:kind/:id', async (c) => {
+    const { role } = await body(c, z.object({ role: z.enum(['member', 'manager']) }));
+    const id = uuidParam(c.req.param('id'));
+    return c.json({ access: await grantAccess(c.get('db'), actor(c), c.req.param('slug'), accessKind(c), id, role) });
+  });
+  api.delete('/projects/:slug/access/:kind/:id', async (c) => {
+    const id = uuidParam(c.req.param('id'));
+    return c.json({ access: await revokeAccess(c.get('db'), actor(c), c.req.param('slug'), accessKind(c), id) });
   });
 
   const taskQuery = (c: Context<Env>) => ({
@@ -367,7 +394,45 @@ export function createApp(opts: AppOptions) {
     return c.json({ ok: true });
   });
 
-  api.get('/people', async (c) => c.json({ people: await listPeople(c.get('db'), c.get('principal').workspaceId) }));
+  // Who can be assigned and mentioned: in the workspace, or on a project's or a task's (its project's) page.
+  api.get('/people', async (c) => {
+    const ws = c.get('principal').workspaceId;
+    const { project, task } = c.req.query();
+    const projectId = task
+      ? (await getTask(c.get('db'), ws, task)).projectId
+      : project
+        ? (await getProject(c.get('db'), ws, project)).id
+        : undefined;
+    return c.json({ people: await listPeople(c.get('db'), ws, projectId) });
+  });
+
+  api.get('/members', async (c) => c.json({ members: await listMembers(c.get('db'), c.get('principal')) }));
+  api.patch('/members/:id', async (c) => {
+    const patch = await body(c, z.object({ role: z.enum(MEMBER_ROLES).optional(), active: z.boolean().optional() }));
+    return c.json({ member: await updateMember(c.get('db'), actor(c), uuidParam(c.req.param('id')), patch) });
+  });
+
+  const groupInput = z.object({ name: z.string(), description: z.string().nullish() });
+  api.get('/groups', async (c) => c.json({ groups: await listGroups(c.get('db'), c.get('principal').workspaceId) }));
+  api.post('/groups', async (c) =>
+    c.json({ group: await createGroup(c.get('db'), actor(c), await body(c, groupInput)) }, 201),
+  );
+  api.patch('/groups/:id', async (c) => {
+    const patch = await body(c, groupInput.partial());
+    return c.json({ group: await updateGroup(c.get('db'), actor(c), uuidParam(c.req.param('id')), patch) });
+  });
+  api.delete('/groups/:id', async (c) => {
+    await deleteGroup(c.get('db'), actor(c), uuidParam(c.req.param('id')));
+    return c.json({ ok: true });
+  });
+  api.put('/groups/:id/members/:userId', async (c) => {
+    const [id, userId] = [uuidParam(c.req.param('id')), uuidParam(c.req.param('userId'))];
+    return c.json({ group: await addToGroup(c.get('db'), actor(c), id, userId) });
+  });
+  api.delete('/groups/:id/members/:userId', async (c) => {
+    const [id, userId] = [uuidParam(c.req.param('id')), uuidParam(c.req.param('userId'))];
+    return c.json({ group: await removeFromGroup(c.get('db'), actor(c), id, userId) });
+  });
 
   api.get('/agents', async (c) => c.json({ agents: await listAgents(c.get('db'), c.get('principal').workspaceId) }));
 
