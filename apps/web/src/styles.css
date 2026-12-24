@@ -1989,6 +1989,7 @@ span.users__role {
 }
 
 .textarea.connector-form__query {
+  font-family: var(--font-mono);
   min-height: 60px;
   font-size: 12px;
 }
