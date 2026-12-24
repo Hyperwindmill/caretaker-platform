@@ -4,8 +4,8 @@ If your issues live in YouTrack, a connector brings them in as **external tasks*
 
 ![A project with two tasks that come from YouTrack](/screenshots/external.png)
 
-::: info New
-The connector is recent and has had little use against real YouTrack instances. If something does not add up, please [open an issue](https://github.com/Hyperwindmill/caretaker-platform/issues).
+::: warning Not tried on a real YouTrack yet
+So far the connector has been tested only against a simulated YouTrack. If you try it on yours and something does not add up, please [open an issue](https://github.com/Hyperwindmill/caretaker-platform/issues).
 :::
 
 ## Set it up
