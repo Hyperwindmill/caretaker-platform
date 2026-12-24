@@ -1,0 +1,51 @@
+/* The portal's own colours (apps/web/src/styles.css): its blue as the brand,
+   its cyan as the accent. The rest is the default VitePress theme, as on
+   caretaker's site. */
+:root {
+  --vp-c-brand-1: oklch(0.5 0.19 255);
+  --vp-c-brand-2: oklch(0.55 0.2 255);
+  --vp-c-brand-3: oklch(0.55 0.2 255);
+  --vp-c-brand-soft: oklch(0.6 0.2 255 / 0.14);
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: linear-gradient(100deg, oklch(0.55 0.2 255), oklch(0.65 0.14 210));
+}
+
+.dark {
+  --vp-c-brand-1: oklch(0.8 0.13 210);
+  --vp-c-brand-2: oklch(0.72 0.15 215);
+  --vp-c-brand-3: oklch(0.55 0.2 255);
+  --vp-c-brand-soft: oklch(0.78 0.16 200 / 0.14);
+  --vp-home-hero-name-background: linear-gradient(100deg, oklch(0.66 0.19 255), oklch(0.8 0.15 200));
+}
+
+/* Screenshots are dark in both themes: a frame keeps them apart from the page. */
+.vp-doc img {
+  border-radius: 12px;
+  border: 1px solid var(--vp-c-divider);
+}
+
+.home-shots {
+  max-width: 1152px;
+  margin: 48px auto 0;
+}
+.home-shots h2 {
+  margin-top: 56px;
+  font-size: 24px;
+  font-weight: 600;
+}
+.home-shots p {
+  color: var(--vp-c-text-2);
+}
+.home-shots img {
+  margin-top: 16px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.25);
+}
+
+.doc-legal {
+  margin-top: 32px;
+  padding-top: 16px;
+  border-top: 1px solid var(--vp-c-divider);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--vp-c-text-3);
+}

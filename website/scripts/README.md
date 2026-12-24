@@ -1,0 +1,3 @@
+# Screenshot scripts
+
+`pnpm -F website screenshots` regenerates `website/public/screenshots/*.png` from the real portal. `capture.ts` builds the web app, starts the server in-process on an in-memory Postgres (PGlite, as the tests do), fills it with invented data (`seed.ts`, through the tracker's own API, with a stand-in for the executors and for YouTrack), drives the pages with Playwright at 1440×900 (2× scale, `en-US`), then stops. Nothing is left behind and no Docker is needed. Run it by hand when the interface changes; it never runs in CI. First time only: `pnpm -F website exec playwright install chromium`, or set `CHROMIUM_PATH` to a browser you have.

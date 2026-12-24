@@ -72,6 +72,14 @@ pnpm workspace, Node 26, TypeScript, ESM.
   `components/MarkdownEditor.tsx` (Tiptap with `@tiptap/markdown`, loaded
   lazily): markdown stays the stored format. `/tasks/new` creates a task with
   the task page's layout.
+- `website` — the public site and guide (VitePress), deployed to GitHub Pages
+  by `.github/workflows/pages.yml` on every push to `main` that touches it. A
+  feature that changes what people see updates its page there: the README only
+  introduces, runs and develops the project. Its
+  screenshots are the real portal on invented data
+  (`pnpm -F website screenshots`, see `website/scripts/README.md`): never real
+  names or machines. Changesets ignore it: a pull request that touches only
+  the site adds an empty one (`pnpm changeset --empty`).
 
 ## Rules
 
@@ -232,6 +240,7 @@ pnpm dev             # Postgres + Keycloak (docker-compose.dev.yml), server + we
 pnpm test            # node:test via tsx; server tests on PGlite, no database needed
 pnpm typecheck
 pnpm build
+pnpm -F website docs:dev   # the site
 docker compose --profile keycloak up -d --build   # full stack with a dev Keycloak (dev/dev)
 ```
 
