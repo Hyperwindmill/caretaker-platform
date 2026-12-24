@@ -2,7 +2,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp, SESSION_COOKIE } from './app.js';
 import type { Db } from './db/client.js';
-import { auditLog } from './db/schema.js';
+import { auditLog, members, users } from './db/schema.js';
 import { createTestDb } from './test/db.js';
 import { createFakeOidc } from './test/fake_oidc.js';
 
@@ -66,11 +66,56 @@ describe('users, groups and project access', () => {
     assert.equal((await as('Bruno', 'POST', '/groups', { name: 'Mine' })).status, 403);
     const { group } = (await as('Ada', 'POST', '/groups', { name: 'Tmp' })).json;
     assert.equal((await as('Bruno', 'PATCH', `/groups/${group.id}`, { name: 'x' })).status, 403);
-    assert.equal((await as('Bruno', 'PUT', `/groups/${group.id}/members/${ids.Bruno}`)).status, 403);
+    assert.equal((await as('Bruno', 'POST', `/groups/${group.id}/invites`, { userIds: [ids.Bruno] })).status, 403);
     assert.equal((await as('Bruno', 'DELETE', `/groups/${group.id}/members/${ids.Bruno}`)).status, 403);
     assert.equal((await as('Bruno', 'DELETE', `/groups/${group.id}`)).status, 403);
     assert.equal((await as('Ada', 'POST', '/groups', { name: 'tmp' })).status, 409);
     assert.equal((await as('Ada', 'DELETE', `/groups/${group.id}`)).status, 200);
+  });
+
+  it('invites people to a group at once, and lets its managers do it', async () => {
+    const { group } = (await as('Ada', 'POST', '/groups', { name: 'Ops', description: 'On call' })).json;
+    assert.deepEqual([group.members, group.canManage], [0, true]);
+    const path = `/groups/${group.id}`;
+    const invite = (who: string, userIds: string[], role?: string) => as(who, 'POST', `${path}/invites`, { userIds, role });
+    const inside = async () => (await as('Carla', 'GET', `${path}/members`)).json.members.map((m: any) => [m.name, m.role, m.invitedBy]);
+
+    assert.equal((await invite('Bruno', [ids.Bruno])).status, 403);
+    assert.deepEqual(names((await invite('Ada', [ids.Bruno], 'manager')).json.invited), ['Bruno']);
+    assert.deepEqual(names((await invite('Bruno', [ids.Carla, ids.Bruno, ids.Carla])).json.invited), ['Carla'], 'who is in it stays as they are');
+    assert.deepEqual(await inside(), [['Bruno', 'manager', 'Ada'], ['Carla', 'member', 'Bruno']]);
+    assert.equal((await as('Carla', 'GET', `${path}/members`)).json.members[0].email, null);
+
+    // A member does not invite; nobody unknown gets in, and then nobody does.
+    assert.equal((await invite('Carla', [ids.Dino])).status, 403);
+    assert.equal((await as('Carla', 'PUT', `${path}/members/${ids.Carla}`, { role: 'manager' })).status, 403);
+    assert.equal((await as('Carla', 'DELETE', `${path}/members/${ids.Bruno}`)).status, 403);
+    assert.equal((await invite('Bruno', [ids.Dino, group.id])).status, 404);
+    assert.equal((await invite('Bruno', [])).status, 400);
+    assert.equal((await inside()).length, 2);
+
+    // A manager has this group only, and neither renames nor deletes it.
+    const other = (await as('Ada', 'POST', '/groups', { name: 'Other' })).json.group;
+    assert.equal((await as('Bruno', 'POST', `/groups/${other.id}/invites`, { userIds: [ids.Bruno] })).status, 403);
+    assert.equal((await as('Bruno', 'PATCH', path, { name: 'x' })).status, 403);
+    assert.equal((await as('Bruno', 'DELETE', path)).status, 403);
+    assert.equal((await as('Bruno', 'PUT', `${path}/members/${ids.Bruno}`, { role: 'member' })).status, 409);
+    assert.equal((await as('Bruno', 'DELETE', `${path}/members/${ids.Bruno}`)).status, 409);
+    assert.equal((await as('Bruno', 'PUT', `${path}/members/${ids.Carla}`, { role: 'manager' })).status, 200);
+    assert.equal((await as('Carla', 'PUT', `${path}/members/${ids.Bruno}`, { role: 'member' })).status, 200);
+    assert.deepEqual(await inside(), [['Carla', 'manager', 'Bruno'], ['Bruno', 'member', 'Ada']]);
+    assert.equal((await as('Carla', 'DELETE', `${path}/members/${ids.Bruno}`)).status, 200);
+    assert.equal((await as('Carla', 'DELETE', `${path}/members/${ids.Bruno}`)).status, 404);
+
+    assert.deepEqual(names((await as('Carla', 'GET', '/groups?mine=true')).json.groups), ['Ops']);
+    assert.deepEqual(names((await as('Ada', 'GET', '/groups?q=call')).json.groups), ['Ops']);
+
+    // What it opens, as far as each one sees it.
+    await as('Bruno', 'PUT', `/projects/secret/access/group/${group.id}`, { role: 'member' });
+    const opens = async (who: string) => (await as(who, 'GET', `${path}/access`)).json.access;
+    assert.deepEqual(await opens('Carla'), [{ kind: 'project', id: 'secret', name: 'Secret', role: 'member', private: true }]);
+    assert.deepEqual(await opens('Dino'), []);
+    for (const id of [group.id, other.id]) await as('Ada', 'DELETE', `/groups/${id}`);
   });
 
   it('keeps a private project, and all it holds, from who has no access', async () => {
@@ -127,13 +172,13 @@ describe('users, groups and project access', () => {
     assert.equal((await as('Bruno', 'PATCH', '/tasks/secret-1', { title: 'Still hidden', assigneeUserId: ids.Carla })).status, 200);
 
     const { group } = (await as('Ada', 'POST', '/groups', { name: 'Design' })).json;
-    await as('Ada', 'PUT', `/groups/${group.id}/members/${ids.Dino}`);
+    await as('Ada', 'POST', `/groups/${group.id}/invites`, { userIds: [ids.Dino] });
     await grant('Bruno', 'group', group.id);
     assert.deepEqual(await slugs('Dino'), ['open', 'secret']);
     assert.deepEqual(names((await as('Bruno', 'GET', '/people?project=secret')).json.people), ['Ada', 'Bruno', 'Dino']);
     await as('Ada', 'DELETE', `/groups/${group.id}/members/${ids.Dino}`);
     assert.deepEqual(await slugs('Dino'), ['open']);
-    await as('Ada', 'PUT', `/groups/${group.id}/members/${ids.Dino}`);
+    await as('Ada', 'POST', `/groups/${group.id}/invites`, { userIds: [ids.Dino] });
     await as('Ada', 'DELETE', `/groups/${group.id}`);
     assert.deepEqual(await slugs('Dino'), ['open']);
   });
@@ -194,11 +239,46 @@ describe('users, groups and project access', () => {
     await as('Dino', 'PATCH', `/members/${ids.Ada}`, { role: 'admin' });
   });
 
+  it('pages and searches people, by email only for administrators', async () => {
+    const many = await db
+      .insert(users)
+      .values(Array.from({ length: 120 }, (_, i) => ({ oidcIssuer: 'x', oidcSubject: `p${i}`, name: `Zoë Person ${String(i).padStart(3, '0')}`, email: `z${i}@many.test` })))
+      .returning();
+    const [{ workspaceId }] = await db.select().from(members).limit(1);
+    await db.insert(members).values(many.map((u) => ({ workspaceId, userId: u.id })));
+    const page = async (who: string, search: string) => (await as(who, 'GET', `/members?${search}`)).json;
+
+    const first = await page('Ada', '');
+    assert.deepEqual([first.members.length, first.total], [50, 124]);
+    const seen = [...first.members, ...(await page('Ada', 'page=2')).members, ...(await page('Ada', 'page=3')).members];
+    assert.equal(new Set(seen.map((m: any) => m.id)).size, 124);
+    assert.equal((await page('Ada', 'page=4')).members.length, 0);
+    assert.equal((await as('Ada', 'GET', '/members?page=0')).status, 400);
+    assert.deepEqual(names((await page('Ada', 'q=person+zoe+007')).members), ['Zoë Person 007'], 'any order, no accents');
+    assert.equal((await page('Ada', 'q=%25')).total, 0, 'no wildcards');
+    assert.equal((await page('Ada', 'q=z7@many.test')).total, 1);
+    assert.equal((await page('Bruno', 'q=z7@many.test')).total, 0);
+    assert.ok((await page('Ada', 'role=admin')).members.every((m: any) => m.role === 'admin'));
+    await as('Ada', 'PATCH', `/members/${many[0]!.id}`, { active: false });
+    assert.deepEqual(names((await page('Ada', 'status=deactivated')).members), ['Zoë Person 000']);
+    assert.equal((await page('Ada', 'status=active')).total, 123);
+
+    const { group } = (await as('Ada', 'POST', '/groups', { name: 'Crowd' })).json;
+    await as('Ada', 'POST', `/groups/${group.id}/invites`, { userIds: many.slice(1, 81).map((u) => u.id) });
+    assert.equal((await as('Ada', 'GET', `/groups/${group.id}/members?page=2`)).json.members.length, 30);
+    const found = (await as('Bruno', 'GET', `/people/search?group=${group.id}&q=zoe`)).json.people;
+    assert.equal(found.length, 20);
+    assert.ok(found.every((p: any) => p.email === null && !p.inGroup));
+    const [inside] = (await as('Ada', 'GET', `/people/search?group=${group.id}&q=z7@many`)).json.people;
+    assert.deepEqual([inside.name, inside.inGroup, inside.groups], ['Zoë Person 007', true, ['Crowd']]);
+    assert.deepEqual(names((await as('Bruno', 'GET', '/people/search')).json.people).slice(0, 2), ['Ada', 'Bruno']);
+  });
+
   it('opens a project to everyone, and audits it all', async () => {
     await as('Bruno', 'PUT', '/projects/secret/visibility', { visibility: 'workspace' });
     assert.deepEqual(await slugs('Carla'), ['open', 'secret']);
     const actions = new Set((await db.select().from(auditLog)).map((r) => r.action));
-    for (const a of ['member.update', 'group.create', 'group.add-member', 'group.remove-member', 'group.delete', 'project.grant', 'project.revoke', 'project.visibility']) {
+    for (const a of ['member.update', 'group.create', 'group.invite', 'group.role', 'group.remove-member', 'group.delete', 'project.grant', 'project.revoke', 'project.visibility']) {
       assert.ok(actions.has(a), a);
     }
   });

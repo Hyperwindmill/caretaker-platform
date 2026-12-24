@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Users, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { api, type Access, type AccessEntry, type ProjectVisibility } from '../api';
-import { Avatar } from './bits';
+import { Avatar, GroupAvatar } from './bits';
 import { Dialog } from './Dialog';
+import { personOption, Picker, type Option } from './Picker';
 
 /** Who sees a project or a board: everyone, or the people and groups listed, each with a role. Saved as it changes. */
 export function AccessDialog<R extends string>({
@@ -35,8 +36,6 @@ export function AccessDialog<R extends string>({
   const qc = useQueryClient();
   const access = useQuery({ queryKey, queryFn: source.load });
   const canManage = !!access.data?.canManage;
-  const people = useQuery({ queryKey: ['people'], queryFn: () => api.people(), enabled: canManage });
-  const groups = useQuery({ queryKey: ['groups'], queryFn: api.groups, enabled: canManage });
   const change = useMutation({
     mutationFn: (run: () => Promise<Access<R>>) => run(),
     onSuccess: (next) => {
@@ -47,12 +46,15 @@ export function AccessDialog<R extends string>({
 
   const entries = access.data?.entries ?? [];
   const listed = new Set(entries.map((e) => `${e.kind}:${e.id}`));
-  const addableGroups = groups.data?.filter((g) => !listed.has(`group:${g.id}`)) ?? [];
-  const addablePeople = people.data?.filter((p) => !listed.has(`user:${p.id}`)) ?? [];
   const hidden = access.data?.visibility === 'private';
-  const add = (value: string) => {
-    const [kind, id] = value.split(':') as ['user' | 'group', string];
-    change.mutate(() => source.grant({ kind, id, role: given }));
+  const find = async (q: string): Promise<Option[]> => {
+    const [groups, people] = await Promise.all([api.groups({ q }), api.findPeople({ q })]);
+    return [
+      ...groups.groups
+        .slice(0, 10)
+        .map((g) => ({ kind: 'group' as const, id: g.id, name: g.name, detail: g.members === 1 ? '1 person' : `${g.members} people` })),
+      ...people.map(personOption),
+    ];
   };
 
   return (
@@ -62,6 +64,7 @@ export function AccessDialog<R extends string>({
       onSubmit={onClose}
       submitLabel="Done"
       noCancel
+      wide
       error={(change.error ?? access.error)?.message}
     >
       {access.data && (
@@ -86,16 +89,10 @@ export function AccessDialog<R extends string>({
           </label>
 
           {entries.length > 0 && (
-            <div className="list" style={{ marginBottom: 14 }}>
+            <div className="list access__list">
               {entries.map((e) => (
                 <div key={`${e.kind}:${e.id}`} className="list__row access__row">
-                  {e.kind === 'group' ? (
-                    <span className="avatar access__group" aria-label="Group">
-                      <Users size={13} />
-                    </span>
-                  ) : (
-                    <Avatar name={e.name} />
-                  )}
+                  {e.kind === 'group' ? <GroupAvatar /> : <Avatar name={e.name} />}
                   <span className="access__name">
                     {e.name}
                     {!e.active && <span className="faint"> (deactivated)</span>}
@@ -133,36 +130,19 @@ export function AccessDialog<R extends string>({
           )}
 
           {canManage ? (
-            <label className="field" style={{ marginBottom: 0 }}>
+            <div className="field" style={{ marginBottom: 0 }}>
               <span className="field__label">Give access</span>
-              <select
-                className="select"
-                value=""
-                disabled={change.isPending || addableGroups.length + addablePeople.length === 0}
-                onChange={(e) => e.target.value && add(e.target.value)}
-              >
-                <option value="">Choose a group or a person…</option>
-                {addableGroups.length > 0 && (
-                  <optgroup label="Groups">
-                    {addableGroups.map((g) => (
-                      <option key={g.id} value={`group:${g.id}`}>
-                        {g.name} ({g.members.length})
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {addablePeople.length > 0 && (
-                  <optgroup label="People">
-                    {addablePeople.map((p) => (
-                      <option key={p.id} value={`user:${p.id}`}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </select>
+              <Picker
+                label="Give access to a group or a person"
+                placeholder="Find a group or a person"
+                queryKey={['access']}
+                find={find}
+                taken={(o) => (listed.has(`${o.kind}:${o.id}`) ? 'has access' : null)}
+                disabled={change.isPending}
+                onPick={(o) => change.mutate(() => source.grant({ kind: o.kind, id: o.id, role: given }))}
+              />
               <span className="field__hint">{texts.roles}</span>
-            </label>
+            </div>
           ) : (
             <p className="faint" style={{ fontSize: 12, margin: 0 }}>
               {texts.readOnly}

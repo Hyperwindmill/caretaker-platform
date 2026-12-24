@@ -18,6 +18,7 @@ import { UsersPage } from './pages/UsersPage';
 import { ConnectorsPage } from './pages/ConnectorsPage';
 import { ConnectorPage } from './pages/ConnectorPage';
 import { GroupsPage } from './pages/GroupsPage';
+import { GroupPage } from './pages/GroupPage';
 
 export function App() {
   const location = useLocation();
@@ -49,6 +50,7 @@ export function App() {
         <Route path="/projects/:slug" element={<TasksPage />} />
         <Route path="/users" element={<UsersPage user={me.data.user} />} />
         <Route path="/groups" element={<GroupsPage user={me.data.user} />} />
+        <Route path="/groups/:id" element={<GroupPage user={me.data.user} />} />
         <Route path="/executors" element={<ExecutorsPage publicUrl={me.data.publicUrl} />} />
         <Route path="/connectors" element={<ConnectorsPage user={me.data.user} />} />
         <Route path="/connectors/new" element={<ConnectorPage />} />

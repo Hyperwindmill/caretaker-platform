@@ -137,7 +137,7 @@ describe('boards', () => {
     ]) assert.equal(r.status, 403);
 
     const { group } = (await as('Ada', 'POST', '/groups', { name: 'Design' })).json;
-    await as('Ada', 'PUT', `/groups/${group.id}/members/${ids.Dino}`);
+    await as('Ada', 'POST', `/groups/${group.id}/invites`, { userIds: [ids.Dino] });
     assert.equal((await share('Bruno', 'group', group.id, 'editor')).json.access.entries[0].name, 'Design');
     assert.deepEqual(await boardNames('Dino'), ['Shared']);
 

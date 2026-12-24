@@ -1,6 +1,7 @@
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { groupMembers, members, projectAccess, projects, users } from '../db/schema.js';
+import { groupMembers, groups, members, projectAccess, projects, users } from '../db/schema.js';
+import type { Principal } from './auth.js';
 import { badRequest, notFound } from './errors.js';
 
 export interface Person {
@@ -39,9 +40,56 @@ export async function listPeople(db: Db, workspaceId: string, projectId?: string
     .orderBy(asc(users.name), asc(users.id));
 }
 
+/** A condition: every word of `q` is in one of the texts, whatever its case and accents. */
+export function hasWords(q: string | undefined, ...texts: SQLWrapper[]): SQL | undefined {
+  const words = q?.trim().split(/\s+/).filter(Boolean) ?? [];
+  const text = sql`unaccent(lower(concat_ws(' ', ${sql.join(texts, sql`, `)})))`;
+  return and(...words.map((w) => sql`position(unaccent(lower(${w})) in ${text}) > 0`));
+}
+
+/** Where people are looked for: emails too, but only by who may read them. */
+export const personHas = (principal: Principal, q: string | undefined) =>
+  principal.role === 'admin' ? hasWords(q, users.name, users.email) : hasWords(q, users.name);
+
+/** A person to pick from a list. */
+export interface PersonOption extends Person {
+  /** Only administrators get it. */
+  email: string | null;
+  /** Two of their groups: they tell apart people with the same name. */
+  groups: string[];
+  /** Already in the group asked about. */
+  inGroup: boolean;
+}
+
+const OPTIONS = 20;
+
+/** The first active people that a search finds. With a group, those already in it come last. */
+export async function findPeople(db: Db, principal: Principal, q?: string, groupId?: string): Promise<PersonOption[]> {
+  const inGroup = groupId
+    ? sql<boolean>`exists (select 1 from ${groupMembers} where ${groupMembers.groupId} = ${groupId} and ${groupMembers.userId} = ${members.userId})`
+    : sql<boolean>`false`;
+  const inGroups = sql<string[]>`array(
+    select ${groups.name} from ${groupMembers} join ${groups} on ${groups.id} = ${groupMembers.groupId}
+    where ${groupMembers.userId} = ${members.userId} and ${groupMembers.workspaceId} = ${members.workspaceId}
+    order by lower(${groups.name}) limit 2
+  )`;
+  const rows = await db
+    .select({ id: users.id, name: users.name, email: users.email, groups: inGroups, inGroup })
+    .from(members)
+    .innerJoin(users, eq(users.id, members.userId))
+    .where(and(eq(members.workspaceId, principal.workspaceId), isNull(members.deactivatedAt), personHas(principal, q)))
+    .orderBy(...(groupId ? [inGroup] : []), sql`lower(${users.name})`, asc(users.id))
+    .limit(OPTIONS);
+  return rows.map((r) => ({ ...r, email: principal.role === 'admin' ? r.email : null }));
+}
+
 /** An active person of the workspace, by id. */
 export async function memberOf(db: Db, workspaceId: string, userId: string): Promise<Person> {
-  const found = (await listPeople(db, workspaceId)).find((p) => p.id === userId);
+  const [found] = await db
+    .select({ id: users.id, name: users.name })
+    .from(members)
+    .innerJoin(users, eq(users.id, members.userId))
+    .where(and(eq(members.workspaceId, workspaceId), eq(members.userId, userId), isNull(members.deactivatedAt)));
   if (!found) throw notFound('Person');
   return found;
 }

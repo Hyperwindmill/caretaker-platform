@@ -50,7 +50,7 @@ export const taskLinkType = pgEnum('task_link_type', ['depends_on', 'relates_to'
 export const inboxKind = pgEnum('inbox_kind', ['quote', 'mention', 'assigned', 'comment', 'done', 'problem', 'reopened']);
 /** Who sees a project: everyone in the workspace, or only who has access to it. */
 export const projectVisibility = pgEnum('project_visibility', ['workspace', 'private']);
-/** A manager also decides who sees the project. */
+/** In a project or a group. A manager also decides who sees the project, or who is in the group. */
 export const projectRole = pgEnum('project_role', ['member', 'manager']);
 export const connectorType = pgEnum('connector_type', ['youtrack']);
 /** What a board or a saved search is shared for: an editor also changes it and decides who sees it. */
@@ -110,7 +110,7 @@ export const members = pgTable(
   (t) => [primaryKey({ columns: [t.workspaceId, t.userId] })],
 );
 
-/** People given access to projects together. */
+/** People given access to projects together. Administrators create them; a group's managers decide who is in it. */
 export const groups = pgTable(
   'groups',
   {
@@ -134,6 +134,9 @@ export const groupMembers = pgTable(
       .notNull()
       .references(() => groups.id, { onDelete: 'cascade' }),
     userId: uuid('user_id').notNull(),
+    role: projectRole('role').notNull().default('member'),
+    /** Who invited them, on `createdAt`. */
+    invitedBy: uuid('invited_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
   },
   (t) => [

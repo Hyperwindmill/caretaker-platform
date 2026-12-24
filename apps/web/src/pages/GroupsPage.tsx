@@ -1,132 +1,113 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Pencil, Plus, Trash2, Users, X } from 'lucide-react';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
 import { useState } from 'react';
+import { Link, useNavigate } from 'react-router';
 import { api, type Group, type User } from '../api';
+import { GroupAvatar } from '../components/bits';
 import { Dialog } from '../components/Dialog';
+import { ListSearch, Pager, useListAddress } from '../components/Paging';
 
-/** Groups of people given access to projects and boards together. Administrators change them. */
+/** What to read again when a group changes: who is in it decides what they see. */
+export const GROUP_CHANGES = [['groups'], ['group'], ['members'], ['people'], ['access'], ['projects'], ['boards'], ['searches']];
+
+/** Groups of people given access to projects and boards together. */
 export function GroupsPage({ user }: { user: User }) {
-  const qc = useQueryClient();
+  const navigate = useNavigate();
   const admin = user.role === 'admin';
-  const groups = useQuery({ queryKey: ['groups'], queryFn: api.groups });
-  const people = useQuery({ queryKey: ['people'], queryFn: () => api.people(), enabled: admin });
-  const [editing, setEditing] = useState<Group | 'new' | null>(null);
-  const change = useMutation({
-    mutationFn: (run: () => Promise<unknown>) => run(),
-    onSuccess: () => {
-      for (const queryKey of [['groups'], ['members'], ['people'], ['access'], ['projects']]) void qc.invalidateQueries({ queryKey });
-    },
-  });
+  const { get, set, page, setPage } = useListAddress();
+  const where = { q: get('q'), mine: get('mine') === 'true', page };
+  const groups = useQuery({ queryKey: ['groups', where], queryFn: () => api.groups(where), placeholderData: keepPreviousData });
+  const [creating, setCreating] = useState(false);
+  const filtered = !!where.q || where.mine;
 
   return (
     <>
       <header className="topbar">
         <h1 className="topbar__title">Groups</h1>
-        {admin && (
-          <div className="topbar__actions">
-            <button className="btn btn--primary" onClick={() => setEditing('new')}>
+        <div role="group" aria-label="Show" className="inbox__filter">
+          {[false, true].map((v) => (
+            <button
+              key={String(v)}
+              type="button"
+              className={`filter-chip ${where.mine === v ? 'filter-chip--on' : ''}`}
+              aria-pressed={where.mine === v}
+              onClick={() => set('mine', v ? 'true' : '')}
+            >
+              {v ? 'Mine' : 'All'}
+            </button>
+          ))}
+        </div>
+        <div className="topbar__actions">
+          <ListSearch q={where.q} onSearch={(q) => set('q', q)} label="Find a group" />
+          {admin && (
+            <button className="btn btn--primary" onClick={() => setCreating(true)}>
               <Plus size={14} /> New group
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </header>
-      <div className="content content--padded">
-        <p className="muted" style={{ marginTop: 0, maxWidth: 720 }}>
-          A group gives several people access to a private project or a board at once: add it from there.
-          {!admin && ' Administrators manage groups.'}
+      <div className="content">
+        <p className="muted people__intro">
+          A group gives several people access to a private project or a board at once: add it from there. Its managers
+          decide who is in it{admin ? '.' : ', administrators create it.'}
         </p>
-        {(change.error ?? groups.error) && <div className="form-error">{(change.error ?? groups.error)!.message}</div>}
-        {groups.data?.length === 0 ? (
+        {groups.error && <div className="form-error" style={{ margin: '0 24px 14px' }}>{groups.error.message}</div>}
+        {groups.data?.total === 0 ? (
           <div className="empty">
-            <div className="empty__title">No groups yet</div>
-            Projects and boards can also be shared with people one by one.
+            <div className="empty__title">{filtered ? 'No group matches' : 'No groups yet'}</div>
+            {filtered
+              ? where.mine ? 'You may be in none: look among all of them.' : 'Try another name.'
+              : 'Projects and boards can also be shared with people one by one.'}
           </div>
         ) : (
-          <div className="list">
-            {groups.data?.map((g) => {
-              const addable = people.data?.filter((p) => !g.members.some((m) => m.id === p.id)) ?? [];
-              return (
-                <div key={g.id} className="list__row">
-                  <Users size={16} color="var(--accent-cyan)" style={{ flexShrink: 0 }} />
-                  <div className="groups__body">
-                    <strong>{g.name}</strong>
-                    {g.description && <span className="muted"> · {g.description}</span>}
-                    <div className="groups__members">
-                      {g.members.map((m) => (
-                        <span key={m.id} className="label-chip groups__member">
-                          {m.name}
-                          {admin && (
-                            <button
-                              type="button"
-                              aria-label={`Remove ${m.name} from ${g.name}`}
-                              disabled={change.isPending}
-                              onClick={() => change.mutate(() => api.removeFromGroup(g.id, m.id))}
-                            >
-                              <X size={12} />
-                            </button>
-                          )}
-                        </span>
-                      ))}
-                      {g.members.length === 0 && !admin && <span className="faint">Nobody yet</span>}
-                      {admin && addable.length > 0 && (
-                        <select
-                          className="select select--inline groups__add"
-                          aria-label={`Add a person to ${g.name}`}
-                          value=""
-                          disabled={change.isPending}
-                          onChange={(e) => {
-                            const id = e.target.value;
-                            if (id) change.mutate(() => api.addToGroup(g.id, id));
-                          }}
-                        >
-                          <option value="">Add a person…</option>
-                          {addable.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                    </div>
-                  </div>
-                  {admin && (
-                    <>
-                      <button className="btn btn--ghost btn--icon" aria-label={`Edit ${g.name}`} onClick={() => setEditing(g)}>
-                        <Pencil size={14} />
-                      </button>
-                      <button
-                        className="btn btn--ghost btn--icon btn--danger"
-                        aria-label={`Delete ${g.name}`}
-                        disabled={change.isPending}
-                        onClick={() =>
-                          confirm(`Delete ${g.name}? Its people lose the projects and boards they see only through it.`) &&
-                          change.mutate(() => api.deleteGroup(g.id))
-                        }
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          groups.data && (
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th style={{ width: 120 }}>People</th>
+                  <th style={{ width: 160 }} aria-label="Your part in it" />
+                </tr>
+              </thead>
+              <tbody>
+                {groups.data.groups.map((g) => (
+                  <tr key={g.id} onClick={() => navigate(`/groups/${g.id}`)}>
+                    <td>
+                      <div className="people__name">
+                        <GroupAvatar />
+                        <div className="people__who">
+                          <Link to={`/groups/${g.id}`} className="table__title" onClick={(e) => e.stopPropagation()}>
+                            {g.name}
+                          </Link>
+                          {g.description && <div className="people__detail">{g.description}</div>}
+                        </div>
+                      </div>
+                    </td>
+                    <td className="muted">{g.members}</td>
+                    <td className="muted">{!admin && g.canManage && 'You manage it'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )
         )}
+        {groups.data && <Pager page={page} total={groups.data.total} onPage={setPage} />}
       </div>
-      {editing && <GroupDialog group={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+      {creating && <GroupDialog group={null} onClose={() => setCreating(false)} onSaved={(g) => navigate(`/groups/${g.id}`)} />}
     </>
   );
 }
 
-function GroupDialog({ group, onClose }: { group: Group | null; onClose: () => void }) {
+export function GroupDialog({ group, onClose, onSaved }: { group: Group | null; onClose: () => void; onSaved?: (group: Group) => void }) {
   const qc = useQueryClient();
   const [name, setName] = useState(group?.name ?? '');
   const [description, setDescription] = useState(group?.description ?? '');
   const save = useMutation({
     mutationFn: () => (group ? api.updateGroup(group.id, { name, description }) : api.createGroup({ name, description })),
-    onSuccess: () => {
-      for (const queryKey of [['groups'], ['members'], ['access']]) void qc.invalidateQueries({ queryKey });
+    onSuccess: (saved) => {
+      for (const queryKey of GROUP_CHANGES) void qc.invalidateQueries({ queryKey });
       onClose();
+      onSaved?.(saved);
     },
   });
   return (

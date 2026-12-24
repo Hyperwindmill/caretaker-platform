@@ -93,12 +93,21 @@ pnpm workspace, Node 26, TypeScript, ESM.
   from `listPeople(…, projectId)`. What must look past visibility (the
   dependency loop check) is a `SECURITY DEFINER` function that says no names.
 - **Roles are the tracker's own** (`members.role`), never read from a claim of
-  the identity provider: `admin` manages people and groups and sees every
+  the identity provider: `admin` manages people, creates groups and sees every
   project, `member` is everyone else (`viewer` is in the enum, not enforced
   and not offered). The workspace always keeps an active administrator. A
   project's `manager`s (its creator, and who they name) decide who sees it.
   People are deactivated, never deleted. People, groups and access are changed
   in the web interface only, not through MCP.
+- **People are invited to groups** (`services/groups.ts`, `drizzle/0024`): no
+  acceptance, they are in at once. A group's `manager`s, like administrators,
+  invite, remove and change roles there; only administrators create, rename and
+  delete groups. `inviteToGroup` is the only way in and returns who was
+  invited: notices start there. The database refuses other writes
+  (`can_manage_group`).
+- **Lists of people and groups can be long**: they are searched and paged by the
+  server (`services/paging.ts`), and picked with `components/Picker.tsx`, not a
+  `<select>`. Emails are read and searched by administrators only.
 - **Ownership in protocol v1.** The tracker owns title, objective, priority,
   labels, assignment. The executor owns status, checklist, branch and cycle
   messages; the tracker only mirrors them. Do not make those editable in the
