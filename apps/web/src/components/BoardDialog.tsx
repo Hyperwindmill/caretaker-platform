@@ -23,6 +23,10 @@ export function BoardDialog({ board, onClose }: { board?: Board; onClose: () => 
   const [all, setAll] = useState(board?.allProjects ?? true);
   const [chosen, setChosen] = useState<string[]>(board?.projects.map((p) => p.slug) ?? []);
   const [labels, setLabels] = useState(board?.labels.join(', ') ?? '');
+  const searches = useQuery({ queryKey: ['searches'], queryFn: api.savedSearches });
+  const [backlog, setBacklog] = useState(board?.backlog?.id ?? '');
+  // A private search that this person only reads is not theirs to link; the one already linked stays on offer.
+  const linkable = searches.data?.filter((s) => s.canEdit || s.visibility === 'workspace' || s.id === board?.backlog?.id) ?? [];
   // Ids only for React: a column has none of its own.
   const [columns, setColumns] = useState(() => (board?.columns ?? NEW_COLUMNS).map((c, id) => ({ ...c, id })));
 
@@ -32,6 +36,7 @@ export function BoardDialog({ board, onClose }: { board?: Board; onClose: () => 
         name,
         projects: all ? null : chosen,
         labels: labels.split(','),
+        backlogSearchId: backlog || null,
         columns: columns.map(({ name, statuses }) => ({ name, statuses })),
       };
       return board ? api.updateBoard(board.id, input) : api.createBoard(input);
@@ -108,6 +113,23 @@ export function BoardDialog({ board, onClose }: { board?: Board; onClose: () => 
           <span className="field__hint">Separated by commas: tasks with at least one of them.</span>
         </label>
       </div>
+      <label className="field">
+        <span className="field__label">Backlog</span>
+        <select className="select" value={backlog} onChange={(e) => setBacklog(e.target.value)}>
+          <option value="">None</option>
+          {!linkable.some((s) => s.id === board?.backlog?.id) && board?.backlog && <option value={board.backlog.id}>{board.backlog.name}</option>}
+          {linkable.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+        </select>
+        <span className="field__hint">
+          {searches.data && linkable.length === 0
+            ? 'It comes from a saved search: write one in Search, such as milestone:none, and save it.'
+            : 'The draft tasks that this saved search finds wait there, off the columns, until someone starts them. Who sees the board sees the search too.'}
+        </span>
+      </label>
       <div className="field" style={{ marginBottom: 0 }}>
         <span className="field__label">Columns</span>
         <div className="list">

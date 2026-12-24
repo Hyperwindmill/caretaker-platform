@@ -15,8 +15,8 @@ import { fullTime, relativeTime, STATUS_COLORS, STATUS_ORDER } from '../format';
 export function TasksPage() {
   const { slug } = useParams();
   const navigate = useNavigate();
-  const { q, setQ, params, set } = useAddressSearch();
-  const archived = params.get('archived') === 'true';
+  const { q, setQ, get, set } = useAddressSearch();
+  const archived = get('archived') === 'true';
 
   const project = useQuery({
     queryKey: ['project', slug],

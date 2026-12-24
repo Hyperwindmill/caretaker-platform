@@ -8,6 +8,7 @@ import {
   groups,
   members,
   projects,
+  savedSearches,
   users,
   type BoardColumn,
 } from '../db/schema.js';
@@ -15,9 +16,11 @@ import { TASK_STATUSES, type TaskStatus } from '../protocol/index.js';
 import type { AccessKind } from './access.js';
 import { audit } from './audit.js';
 import type { Principal } from './auth.js';
-import { badRequest, conflict, forbidden, notFound } from './errors.js';
+import { badRequest, conflict, forbidden, notFound, ServiceError } from './errors.js';
 import { memberOf } from './people.js';
 import type { Actor } from './projects.js';
+import { getSavedSearch } from './saved_searches.js';
+import { resolveText } from './text_query.js';
 import { countTasks, listTasks, type TaskFilter, type TaskView } from './tasks.js';
 
 /**
@@ -47,6 +50,8 @@ export interface BoardInput {
   /** Slugs; null for every project the person looking sees. */
   projects?: string[] | null;
   labels?: string[];
+  /** A saved search: the board's draft tasks that it finds are its backlog. */
+  backlogSearchId?: string | null;
   visibility?: Board['visibility'];
 }
 
@@ -60,6 +65,8 @@ export interface BoardView {
   /** Those the person asking sees. */
   projects: { slug: string; name: string }[];
   labels: string[];
+  /** The saved search that fills the backlog. */
+  backlog: { id: string; name: string; query: string } | null;
   visibility: Board['visibility'];
   createdBy: string | null;
   /** Whether the person asking may change it, its sharing included. */
@@ -76,7 +83,9 @@ export interface BoardAccessView {
   entries: { kind: AccessKind; id: string; name: string; role: BoardRole; active: boolean }[];
 }
 
-async function toViews(db: Db, principal: Principal, rows: { board: Board; createdBy: string | null }[]): Promise<BoardView[]> {
+type BoardRow = { board: Board; createdBy: string | null; backlog: BoardView['backlog'] };
+
+async function toViews(db: Db, principal: Principal, rows: BoardRow[]): Promise<BoardView[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.board.id);
   const mine = db.select({ id: groupMembers.groupId }).from(groupMembers).where(eq(groupMembers.userId, principal.userId));
@@ -95,12 +104,13 @@ async function toViews(db: Db, principal: Principal, rows: { board: Board; creat
     .innerJoin(projects, eq(projects.id, boardProjects.projectId))
     .where(inArray(boardProjects.boardId, ids))
     .orderBy(asc(projects.name));
-  return rows.map(({ board, createdBy }) => {
-    const { workspaceId: _w, createdByUserId: _c, ...rest } = board;
+  return rows.map(({ board, createdBy, backlog }) => {
+    const { workspaceId: _w, createdByUserId: _c, backlogSearchId: _b, ...rest } = board;
     const given = roles.filter((r) => r.boardId === board.id);
     return {
       ...rest,
       createdBy,
+      backlog,
       projects: named.filter((p) => p.boardId === board.id).map(({ slug, name }) => ({ slug, name })),
       canEdit: principal.role === 'admin' || given.some((r) => r.role === 'editor'),
       shared: board.visibility === 'workspace' || given.length > 0,
@@ -109,7 +119,11 @@ async function toViews(db: Db, principal: Principal, rows: { board: Board; creat
 }
 
 const boardRows = (db: Db) =>
-  db.select({ board: boards, createdBy: users.name }).from(boards).leftJoin(users, eq(users.id, boards.createdByUserId));
+  db
+    .select({ board: boards, createdBy: users.name, backlog: { id: savedSearches.id, name: savedSearches.name, query: savedSearches.query } })
+    .from(boards)
+    .leftJoin(users, eq(users.id, boards.createdByUserId))
+    .leftJoin(savedSearches, eq(savedSearches.id, boards.backlogSearchId));
 
 export async function listBoards(db: Db, principal: Principal): Promise<BoardView[]> {
   const rows = await boardRows(db)
@@ -161,6 +175,18 @@ async function projectIds(db: Db, workspaceId: string, slugs: string[]): Promise
   return rows.map((r) => r.id);
 }
 
+/**
+ * Who sees a board sees the search of its backlog too (drizzle/0022), so a
+ * private search is linked only by who may share it.
+ */
+async function linkable(db: Db, principal: Principal, searchId: string) {
+  const search = await getSavedSearch(db, principal, searchId);
+  if (search.visibility !== 'workspace' && !search.canEdit) {
+    throw forbidden(`${search.name} is private: only one of its editors can link it to a board. Save a copy of your own to use it`);
+  }
+  return search;
+}
+
 /** Whoever creates a board edits it. It is theirs alone until they share it. */
 export async function createBoard(db: Db, actor: Actor, input: BoardInput): Promise<BoardView> {
   const { workspaceId, userId } = actor.principal;
@@ -169,19 +195,21 @@ export async function createBoard(db: Db, actor: Actor, input: BoardInput): Prom
   const columns = cleanColumns(input.columns ?? DEFAULT_COLUMNS);
   const labels = cleanLabels(input.labels ?? []);
   const ids = input.projects ? await projectIds(db, workspaceId, input.projects) : [];
+  const backlogSearchId = input.backlogSearchId ?? null;
+  if (backlogSearchId) await linkable(db, actor.principal, backlogSearchId);
   const visibility = input.visibility ?? 'private';
   const id = await db.transaction(async (tx) => {
     // Made private once its creator has access: a row one cannot see cannot be written.
     const [row] = await tx
       .insert(boards)
-      .values({ workspaceId, name, columns, labels, allProjects: !input.projects, visibility: 'workspace', createdByUserId: userId })
+      .values({ workspaceId, name, columns, labels, allProjects: !input.projects, backlogSearchId, visibility: 'workspace', createdByUserId: userId })
       .returning({ id: boards.id });
     await tx.insert(boardAccess).values({ workspaceId, boardId: row.id, userId, role: 'editor' });
     if (visibility === 'private') await tx.update(boards).set({ visibility }).where(eq(boards.id, row.id));
     if (ids.length) await tx.insert(boardProjects).values(ids.map((projectId) => ({ workspaceId, boardId: row.id, projectId })));
     return row.id;
   });
-  await audit(db, actor, 'board.create', { type: 'board', id }, null, { name, columns, labels, projects: input.projects ?? null, visibility });
+  await audit(db, actor, 'board.create', { type: 'board', id }, null, { name, columns, labels, projects: input.projects ?? null, backlogSearchId, visibility });
   return getBoard(db, actor.principal, id);
 }
 
@@ -207,6 +235,11 @@ export async function updateBoard(db: Db, actor: Actor, id: string, patch: Board
   if (patch.labels !== undefined) {
     const labels = cleanLabels(patch.labels);
     if (!same(labels, current.labels)) [before.labels, after.labels, set.labels] = [current.labels, labels, labels];
+  }
+  const backlogSearchId = patch.backlogSearchId;
+  if (backlogSearchId !== undefined && backlogSearchId !== (current.backlog?.id ?? null)) {
+    if (backlogSearchId) await linkable(db, actor.principal, backlogSearchId);
+    [before.backlogSearchId, after.backlogSearchId, set.backlogSearchId] = [current.backlog?.id ?? null, backlogSearchId, backlogSearchId];
   }
   let ids: string[] | undefined;
   if (patch.projects !== undefined) {
@@ -239,6 +272,12 @@ export async function deleteBoard(db: Db, actor: Actor, id: string): Promise<voi
 }
 
 export interface BoardCards {
+  /**
+   * The board's draft tasks that its backlog search finds, kept off the
+   * columns; null without one. `error` when that search no longer works, as
+   * after a milestone it names was renamed: then nothing is held back.
+   */
+  backlog: { total: number; tasks: TaskView[]; error?: string } | null;
   columns: { name: string; statuses: TaskStatus[]; total: number; tasks: TaskView[] }[];
   /** Tasks that match, in statuses no column shows. */
   elsewhere: number;
@@ -258,6 +297,20 @@ export async function getBoardCards(
     const rows = await db.select({ id: boardProjects.projectId }).from(boardProjects).where(eq(boardProjects.boardId, id));
     filter.projectIds = rows.map((r) => r.id);
   }
+  let backlog: BoardCards['backlog'] = null;
+  if (board.backlog) {
+    const search = await resolveText(db, principal.workspaceId, board.backlog.query).catch((e: unknown) => {
+      if (e instanceof ServiceError) return e;
+      throw e;
+    });
+    if (search instanceof ServiceError) backlog = { total: 0, tasks: [], error: search.message };
+    else if (search) {
+      const waiting: TaskFilter = { ...filter, backlog: { search, only: true } };
+      const total = (await countTasks(db, principal.workspaceId, waiting)).get('draft') ?? 0;
+      backlog = { total, tasks: total ? await listTasks(db, principal.workspaceId, { ...waiting, order: 'priority', limit }) : [] };
+      filter.backlog = { search, only: false };
+    }
+  }
   const counts = await countTasks(db, principal.workspaceId, filter);
   const columns: BoardCards['columns'] = [];
   let shown = 0;
@@ -268,7 +321,7 @@ export async function getBoardCards(
     const tasks = total ? await listTasks(db, principal.workspaceId, { ...filter, status: column.statuses, order, limit }) : [];
     columns.push({ ...column, total, tasks });
   }
-  return { columns, elsewhere: [...counts.values()].reduce((a, b) => a + b, 0) - shown };
+  return { backlog, columns, elsewhere: [...counts.values()].reduce((a, b) => a + b, 0) - shown };
 }
 
 // --- Sharing ----------------------------------------------------------------

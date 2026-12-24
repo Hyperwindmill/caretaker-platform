@@ -224,7 +224,7 @@ export interface AccessEntry<R extends string = ProjectRole> {
   active: boolean;
 }
 
-/** Who sees a project or a board. */
+/** Who sees a project, a board or a saved search. */
 export interface Access<R extends string> {
   visibility: ProjectVisibility;
   /** Whether the signed-in person may change it. */
@@ -236,6 +236,23 @@ export type ProjectAccess = Access<ProjectRole>;
 
 export type BoardRole = 'viewer' | 'editor';
 export type BoardAccess = Access<BoardRole>;
+
+export interface SavedSearchInput {
+  name: string;
+  /** With its filters, as written in the box. */
+  query: string;
+  sort: 'relevance' | 'updated';
+  includeArchived: boolean;
+}
+
+export interface SavedSearch extends SavedSearchInput {
+  id: string;
+  visibility: ProjectVisibility;
+  createdBy: string | null;
+  canEdit: boolean;
+  /** False when only an administrator's role, or a board's backlog, shows it to them. */
+  shared: boolean;
+}
 
 /** Statuses shown together; a card dropped in the column takes the first. */
 export interface BoardColumn {
@@ -251,6 +268,8 @@ export interface Board {
   /** When not all: those the signed-in person sees. */
   projects: { slug: string; name: string }[];
   /** Only tasks with one of these; empty for all. */
+  /** The saved search that fills its backlog. */
+  backlog: { id: string; name: string; query: string } | null;
   labels: string[];
   visibility: ProjectVisibility;
   createdBy: string | null;
@@ -268,9 +287,12 @@ export interface BoardInput {
   /** Slugs, or null for every project. */
   projects: string[] | null;
   labels: string[];
+  backlogSearchId: string | null;
 }
 
 export interface BoardCards {
+  /** Draft tasks its saved search finds, off the columns; `error` when that search no longer works. */
+  backlog: { total: number; tasks: Task[]; error?: string } | null;
   /** `total` counts the tasks past those sent, too. */
   columns: (BoardColumn & { total: number; tasks: Task[] })[];
   /** Matching tasks in statuses that no column shows. */
@@ -516,7 +538,6 @@ export const api = {
   updateBoard: (id: string, patch: Partial<BoardInput>) =>
     request<{ board: Board }>('PATCH', `/boards/${id}`, patch).then((r) => r.board),
   deleteBoard: (id: string) => request<{ ok: true }>('DELETE', `/boards/${id}`),
-  /** `user` is a person's id, or "me". */
   boardCards: (id: string, q: string) =>
     request<BoardCards>('GET', `/boards/${id}/cards?${new URLSearchParams({ q })}`),
   boardAccess: (id: string) => request<{ access: BoardAccess }>('GET', `/boards/${id}/access`).then((r) => r.access),
@@ -526,6 +547,20 @@ export const api = {
     request<{ access: BoardAccess }>('PUT', `/boards/${id}/access/${who.kind}/${who.id}`, { role: who.role }).then((r) => r.access),
   unshareBoard: (id: string, who: Pick<AccessEntry<BoardRole>, 'kind' | 'id'>) =>
     request<{ access: BoardAccess }>('DELETE', `/boards/${id}/access/${who.kind}/${who.id}`).then((r) => r.access),
+
+  savedSearches: () => request<{ searches: SavedSearch[] }>('GET', '/searches').then((r) => r.searches),
+  savedSearch: (id: string) => request<{ search: SavedSearch }>('GET', `/searches/${id}`).then((r) => r.search),
+  createSavedSearch: (input: SavedSearchInput) => request<{ search: SavedSearch }>('POST', '/searches', input).then((r) => r.search),
+  updateSavedSearch: (id: string, patch: Partial<SavedSearchInput>) =>
+    request<{ search: SavedSearch }>('PATCH', `/searches/${id}`, patch).then((r) => r.search),
+  deleteSavedSearch: (id: string) => request<{ ok: true }>('DELETE', `/searches/${id}`),
+  savedSearchAccess: (id: string) => request<{ access: BoardAccess }>('GET', `/searches/${id}/access`).then((r) => r.access),
+  setSavedSearchVisibility: (id: string, visibility: ProjectVisibility) =>
+    request<{ access: BoardAccess }>('PUT', `/searches/${id}/visibility`, { visibility }).then((r) => r.access),
+  shareSavedSearch: (id: string, who: Pick<AccessEntry<BoardRole>, 'kind' | 'id' | 'role'>) =>
+    request<{ access: BoardAccess }>('PUT', `/searches/${id}/access/${who.kind}/${who.id}`, { role: who.role }).then((r) => r.access),
+  unshareSavedSearch: (id: string, who: Pick<AccessEntry<BoardRole>, 'kind' | 'id'>) =>
+    request<{ access: BoardAccess }>('DELETE', `/searches/${id}/access/${who.kind}/${who.id}`).then((r) => r.access),
 
   agents: () => request<{ agents: Agent[] }>('GET', '/agents').then((r) => r.agents),
   executors: () => request<{ executors: Executor[] }>('GET', '/executors').then((r) => r.executors),

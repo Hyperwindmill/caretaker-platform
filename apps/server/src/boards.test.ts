@@ -156,6 +156,54 @@ describe('boards', () => {
     assert.equal((await as('Carla', 'PATCH', `/boards/${board.id}`, { name: 'x' })).status, 403, 'everyone sees it, editors change it');
   });
 
+  it('keeps in its backlog the drafts a saved search finds', async () => {
+    const save = async (who: string, name: string, query: string) => {
+      const r = await as(who, 'POST', '/searches', { name, query });
+      assert.equal(r.status, 201, JSON.stringify(r.json));
+      return r.json.search.id as string;
+    };
+    const backlog = async (who: string, id: string, query = '') => {
+      const { json } = await as(who, 'GET', `/boards/${id}/cards${query}`);
+      return [json.backlog.tasks.map((t: any) => t.key), json.columns.map((c: any) => c.tasks.map((t: any) => t.key)), json.elsewhere];
+    };
+    const search = await save('Bruno', 'Not planned', '-priority:urgent');
+    const columns = [{ name: 'Next', statuses: ['draft', 'active'] }, { name: 'Stuck', statuses: ['blocked'] }];
+    const board = await create('Bruno', { name: 'Sprint', projects: ['open', 'secret'], columns, backlogSearchId: search });
+    assert.deepEqual(board.backlog, { id: search, name: 'Not planned', query: '-priority:urgent' });
+    // open-3 is found too, but it was begun: it stays in its column.
+    assert.deepEqual(await backlog('Bruno', board.id), [['open-1', 'secret-1'], [['open-2'], ['open-3']], 0]);
+    assert.deepEqual(await backlog('Bruno', board.id, '?q=one'), [['open-1'], [[], []], 0]);
+    await as('Bruno', 'PUT', '/tasks/open-1/status', { status: 'active' });
+    assert.deepEqual(await backlog('Bruno', board.id), [['secret-1'], [['open-2', 'open-1'], ['open-3']], 0]);
+    await as('Bruno', 'PUT', '/tasks/open-1/status', { status: 'draft' });
+
+    // Who sees the board finds the same backlog, in the projects they see, though the search is not shared with them.
+    assert.deepEqual((await as('Carla', 'GET', '/searches')).json.searches.filter((s: any) => s.id === search), []);
+    await as('Bruno', 'PUT', `/boards/${board.id}/access/user/${ids.Carla}`, { role: 'editor' });
+    assert.deepEqual(await backlog('Carla', board.id), [['open-1'], [['open-2'], ['open-3']], 0]);
+    const lent = (await as('Carla', 'GET', `/searches/${search}`)).json.search;
+    assert.deepEqual([lent.shared, lent.canEdit], [false, false]);
+    assert.equal((await as('Carla', 'PATCH', `/searches/${search}`, { name: 'x' })).status, 403);
+    assert.equal((await as('Carla', 'POST', '/boards', { name: 'x', backlogSearchId: search })).status, 403, 'not theirs to lend');
+    assert.equal((await as('Dino', 'POST', '/boards', { name: 'x', backlogSearchId: search })).status, 404);
+    // Changing the rest of the board does not ask for the search again.
+    assert.equal((await as('Carla', 'PATCH', `/boards/${board.id}`, { name: 'Sprint 1', backlogSearchId: search })).status, 200);
+
+    // A search that no longer works holds nothing back, and says so.
+    const { milestone } = (await as('Bruno', 'POST', '/projects/open/milestones', { name: 'v1', dueDate: '2030-01-01' })).json;
+    const byName = await save('Bruno', 'By name', '-milestone:v1');
+    await as('Bruno', 'PATCH', `/boards/${board.id}`, { backlogSearchId: byName });
+    await as('Bruno', 'PATCH', `/milestones/${milestone.id}`, { name: 'v2' });
+    const broken = (await as('Bruno', 'GET', `/boards/${board.id}/cards`)).json;
+    assert.deepEqual([broken.backlog.total, broken.backlog.error], [0, 'milestone: there is no "v1"']);
+    assert.equal(broken.columns[0].total, 3);
+
+    assert.equal((await as('Bruno', 'DELETE', `/searches/${byName}`)).status, 200);
+    assert.equal((await as('Bruno', 'GET', `/boards/${board.id}`)).json.board.backlog, null);
+    assert.equal((await as('Bruno', 'GET', `/boards/${board.id}/cards`)).json.backlog, null);
+    await as('Bruno', 'DELETE', `/boards/${board.id}`);
+  });
+
   it('does not let the last way in be closed from inside', async () => {
     const board = await create('Bruno', { name: 'Locked' });
     assert.equal((await as('Bruno', 'DELETE', `/boards/${board.id}/access/user/${ids.Bruno}`)).status, 409);

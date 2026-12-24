@@ -98,6 +98,12 @@ project: each person finds only the tasks they see anyway.
 Drag a card to change its status. A task that was sent to an executor takes its
 status from there: its card can only ask the executor to pause it or resume it.
 
+A board can have a **backlog**, taken from a saved search: the board's draft
+tasks that the search finds wait beside the columns, and dragging one into a
+column starts it. With `milestone:none`, for example, the backlog holds what is
+not planned yet, and a draft given a milestone moves to the column of drafts.
+Whoever sees the board sees that search too.
+
 ## Search
 
 **Ctrl+K** searches from any page: tasks as you type, in their titles, texts,
@@ -128,6 +134,12 @@ them, to bookmark or to send.
 A comma means either; two filters mean both; `-status:done` leaves out. Names
 with spaces go in quotes, and so does text with a colon in it (`"error:foo"`): a
 filter that does not exist is reported, not ignored.
+
+A search can be **saved** from the results page, by name. It is yours until you
+share it with people, groups or everyone, as viewers or editors. It is kept as
+written and runs as whoever opens it: `assignee:me` is them, and they find only
+the tasks they see. If something it names is renamed, it says so until it is
+corrected.
 
 Search is Postgres's own, with nothing else to run: it needs the `unaccent`
 extension, which comes with Postgres and is created by the tracker, so its

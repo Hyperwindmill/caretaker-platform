@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { moveTo, stuck } from './board';
-import type { TaskStatus } from './api';
+import { lanesOf, moveTo, moveToLane, place, stuck } from './board';
+import type { BoardCards, Task, TaskStatus } from './api';
 
 const mine = (status: TaskStatus) => ({ status, executorId: null, executorTaskId: null, executorName: null });
 const sent = (status: TaskStatus) => ({ status, executorId: 'e', executorTaskId: 't', executorName: 'box' });
@@ -31,5 +31,26 @@ describe('moving cards', () => {
     assert.equal(stuck({ ...sent('draft'), executorTaskId: null }, columns), 'On its way to box');
     assert.match(stuck(sent('active'), columns.slice(0, 3))!, /box is on it/);
     assert.equal(stuck(mine('draft'), columns.slice(0, 1)), 'The board has no other column');
+  });
+
+  it('takes cards out of the backlog and back', () => {
+    const card = (id: string, status: TaskStatus) => ({ id, ...mine(status) }) as Task;
+    const [a, b, c] = [card('a', 'draft'), card('b', 'draft'), card('c', 'active')];
+    const cards: BoardCards = {
+      backlog: { total: 1, tasks: [a] },
+      columns: [
+        { name: 'Next', statuses: ['draft'], total: 1, tasks: [b] },
+        { name: 'Doing', statuses: ['active'], total: 1, tasks: [c] },
+      ],
+      elsewhere: 0,
+    };
+    const lanes = lanesOf(cards);
+    const does = (t: Task) => lanes.map((l) => moveToLane(t, l)).map((m) => (m.to === 'status' ? m.status : m.to === null ? m.why : m.to));
+    assert.deepEqual(does(a), ['Already here', 'In the backlog while its search finds it', 'active']);
+    assert.deepEqual(does(b), ['Only what its search finds is here', 'Already here', 'active']);
+    assert.deepEqual(does(c), ['draft', 'draft', 'Already here']);
+    const moved = place(cards, { ...a, status: 'active' }, 2);
+    assert.deepEqual(lanesOf(moved).map((l) => [l.name, l.total, l.tasks.map((t) => t.id)]), [['Backlog', 0, []], ['Next', 1, ['b']], ['Doing', 2, ['a', 'c']]]);
+    assert.equal(lanesOf(place({ ...cards, backlog: null }, { ...b, status: 'active' }, 1)).length, 2);
   });
 });

@@ -30,6 +30,17 @@ import {
 } from './services/projects.js';
 import { createTask, getTask, listMessages, listTasks, parseStatuses, PRIORITIES, setTaskStatus, type TaskView } from './services/tasks.js';
 import { searchTasks, whyListed } from './services/search.js';
+import {
+  createSavedSearch,
+  deleteSavedSearch,
+  getSavedSearch,
+  getSavedSearchAccess,
+  listSavedSearches,
+  setSavedSearchVisibility,
+  shareSavedSearch,
+  unshareSavedSearch,
+  updateSavedSearch,
+} from './services/saved_searches.js';
 import { filterValues } from './services/filters.js';
 import { countInbox, getInbox, markRead, setItemRead } from './services/inbox.js';
 import { listPeople } from './services/people.js';
@@ -127,9 +138,16 @@ const boardCreate = z.object({
   columns: z.array(boardColumn).optional(),
   projects: z.array(z.string()).nullish(),
   labels: z.array(z.string()).optional(),
+  backlogSearchId: z.string().uuid().nullish(),
   visibility: z.enum(['workspace', 'private']).optional(),
 });
 const boardPatch = boardCreate.omit({ visibility: true }).partial();
+const savedSearchCreate = z.object({
+  name: z.string(),
+  query: z.string(),
+  sort: z.enum(['relevance', 'updated']).optional(),
+  includeArchived: z.boolean().optional(),
+});
 const taskPatch = taskCreate.partial().extend({ archived: z.boolean().optional(), agentNotes: z.string().optional() });
 
 const milestoneCreate = z.object({ name: z.string(), dueDate: z.iso.date(), description: z.string().nullish() });
@@ -431,8 +449,10 @@ export function createApp(opts: AppOptions) {
   api.get('/boards/:id/cards', async (c) => {
     const { q, assigneeUserId } = taskQuery(c);
     const cards = await getBoardCards(c.get('db'), c.get('principal'), boardId(c), { q, assigneeUserId });
-    const tasks = new Map((await withFound(c, cards.columns.flatMap((col) => col.tasks))).map((t) => [t.id, t]));
-    return c.json({ ...cards, columns: cards.columns.map((col) => ({ ...col, tasks: col.tasks.map((t) => tasks.get(t.id)) })) });
+    const lanes = [...cards.columns, ...(cards.backlog ? [cards.backlog] : [])];
+    const tasks = new Map((await withFound(c, lanes.flatMap((l) => l.tasks))).map((t) => [t.id, t]));
+    const shown = <T extends { tasks: TaskView[] }>(lane: T) => ({ ...lane, tasks: lane.tasks.map((t) => tasks.get(t.id)) });
+    return c.json({ ...cards, backlog: cards.backlog && shown(cards.backlog), columns: cards.columns.map(shown) });
   });
   api.get('/boards/:id/access', async (c) =>
     c.json({ access: await getBoardAccess(c.get('db'), c.get('principal'), boardId(c)) }),
@@ -449,6 +469,37 @@ export function createApp(opts: AppOptions) {
   api.delete('/boards/:id/access/:kind/:subject', async (c) => {
     const subject = uuidParam(c.req.param('subject'));
     return c.json({ access: await unshareBoard(c.get('db'), actor(c), boardId(c), accessKind(c), subject) });
+  });
+
+  // Searches kept by name, shared like boards.
+  const searchId = (c: Context<Env>) => uuidParam(c.req.param('id') ?? '');
+  api.get('/searches', async (c) => c.json({ searches: await listSavedSearches(c.get('db'), c.get('principal')) }));
+  api.post('/searches', async (c) =>
+    c.json({ search: await createSavedSearch(c.get('db'), actor(c), await body(c, savedSearchCreate)) }, 201),
+  );
+  api.get('/searches/:id', async (c) => c.json({ search: await getSavedSearch(c.get('db'), c.get('principal'), searchId(c)) }));
+  api.patch('/searches/:id', async (c) =>
+    c.json({ search: await updateSavedSearch(c.get('db'), actor(c), searchId(c), await body(c, savedSearchCreate.partial())) }),
+  );
+  api.delete('/searches/:id', async (c) => {
+    await deleteSavedSearch(c.get('db'), actor(c), searchId(c));
+    return c.json({ ok: true });
+  });
+  api.get('/searches/:id/access', async (c) =>
+    c.json({ access: await getSavedSearchAccess(c.get('db'), c.get('principal'), searchId(c)) }),
+  );
+  api.put('/searches/:id/visibility', async (c) => {
+    const { visibility } = await body(c, z.object({ visibility: z.enum(['workspace', 'private']) }));
+    return c.json({ access: await setSavedSearchVisibility(c.get('db'), actor(c), searchId(c), visibility) });
+  });
+  api.put('/searches/:id/access/:kind/:subject', async (c) => {
+    const { role } = await body(c, z.object({ role: z.enum(['viewer', 'editor']) }));
+    const subject = uuidParam(c.req.param('subject'));
+    return c.json({ access: await shareSavedSearch(c.get('db'), actor(c), searchId(c), accessKind(c), subject, role) });
+  });
+  api.delete('/searches/:id/access/:kind/:subject', async (c) => {
+    const subject = uuidParam(c.req.param('subject'));
+    return c.json({ access: await unshareSavedSearch(c.get('db'), actor(c), searchId(c), accessKind(c), subject) });
   });
 
   // Open milestones, or with closed=true all of them: of every project the person sees, or of one.

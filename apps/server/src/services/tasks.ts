@@ -46,6 +46,8 @@ export interface TaskFilter {
   includeArchived?: boolean;
   /** Words, phrases and `field:value` filters, or a task's key: see text_query.ts. */
   q?: string;
+  /** Draft tasks that this search finds are a backlog: only those, or all the others. */
+  backlog?: { search: TextQuery; only: boolean };
   /** These tasks only. */
   ids?: string[];
   /** Tasks of these projects only. */
@@ -173,6 +175,24 @@ async function checkReferences(db: Db, workspaceId: string, projectId: string, i
 export const isKey = (key: string): SQL =>
   sql`(lower(${tasks.key}) = ${key} OR lower(${taskSources.externalKey}) = ${key})`;
 
+/** The tasks a search finds: its filters, and its words wherever they are. */
+function found(text: TextQuery): SQL {
+  const conds = [...text.filters];
+  if (text.key) {
+    const like = `%${text.key.replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
+    const ways: SQL[] = [ilike(tasks.title, like)];
+    // Part of a key has a digit in it: a project's name alone is not all its tasks.
+    if (/^\S*\d\S*$/.test(text.key)) ways.push(ilike(tasks.key, like), ilike(taskSources.externalKey, like));
+    const hits = (term: string) => sql`${tasks.id} IN (SELECT h.task_id FROM search_hits(${term}::tsquery) h)`;
+    // Each word may be in a different place: one in the title, one in a comment.
+    if (text.terms.length || text.without.length) {
+      ways.push(and(...text.terms.map(hits), ...text.without.map((t) => sql`NOT ${hits(t)}`))!);
+    }
+    conds.push(or(...ways)!);
+  }
+  return and(...conds) ?? sql`true`;
+}
+
 /** What a filter asks of `tasks` joined with `projects` and `taskSources`; `text` is its `q`, resolved. */
 export function taskConditions(workspaceId: string, filter: TaskFilter, text: TextQuery | null): SQL | undefined {
   const conds: SQL[] = [eq(tasks.workspaceId, workspaceId)];
@@ -186,18 +206,10 @@ export function taskConditions(workspaceId: string, filter: TaskFilter, text: Te
   const asked = text?.key && isKey(text.key);
   const unlessAsked = (cond: SQL) => conds.push(asked ? or(cond, asked)! : cond);
   if (!filter.includeArchived) unlessAsked(eq(tasks.archived, false));
-  if (text) conds.push(...text.filters);
-  if (text?.key) {
-    const like = `%${text.key.replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
-    const ways: SQL[] = [ilike(tasks.title, like)];
-    // Part of a key has a digit in it: a project's name alone is not all its tasks.
-    if (/^\S*\d\S*$/.test(text.key)) ways.push(ilike(tasks.key, like), ilike(taskSources.externalKey, like));
-    const hits = (term: string) => sql`${tasks.id} IN (SELECT h.task_id FROM search_hits(${term}::tsquery) h)`;
-    // Each word may be in a different place: one in the title, one in a comment.
-    if (text.terms.length || text.without.length) {
-      ways.push(and(...text.terms.map(hits), ...text.without.map((t) => sql`NOT ${hits(t)}`))!);
-    }
-    conds.push(or(...ways)!);
+  if (text) conds.push(found(text));
+  if (filter.backlog) {
+    const waiting = and(eq(tasks.status, 'draft'), found(filter.backlog.search))!;
+    conds.push(filter.backlog.only ? waiting : sql`(${waiting}) IS NOT TRUE`);
   }
   if (filter.ids) conds.push(inArray(tasks.id, filter.ids));
   if (filter.projectIds) conds.push(inArray(tasks.projectId, filter.projectIds));

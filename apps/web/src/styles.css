@@ -1965,6 +1965,26 @@ span.users__role {
   overflow: hidden;
 }
 
+.board__column--backlog {
+  margin-right: 8px;
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--border-strong);
+}
+
+.board__source {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-left: 4px;
+  font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .board__column--open {
   border-color: oklch(0.78 0.16 200 / 0.45);
 }
@@ -2657,6 +2677,10 @@ kbd {
 .search-page__box {
   flex: 1;
   max-width: 720px;
+}
+
+.saved-search__error {
+  margin: 0;
 }
 
 .search-page__more {
