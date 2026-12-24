@@ -200,7 +200,8 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
   const search = useQuery({
     queryKey: ['search', { q, limit: RESULTS }],
     queryFn: () => api.search({ q, limit: RESULTS }),
-    enabled: q.length > 1 && !unfinished,
+    // `q` lags behind: right after a filter's value is picked it is still the piece of it that was typed.
+    enabled: q === typed && q.length > 1 && !unfinished,
     placeholderData: keepPreviousData,
   });
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
@@ -360,7 +361,7 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
           <kbd>Esc</kbd>
         </div>
         <div className="palette__body">
-          {asking && search.error && <div className="form-error palette__note">{search.error.message}</div>}
+          {asking && settled && search.error && <div className="form-error palette__note">{search.error.message}</div>}
           <ul id="palette-results" role="listbox" aria-label="Results">
             {groups.map(([name, from, count]) => (
               <Fragment key={name}>
