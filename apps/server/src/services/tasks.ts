@@ -1,12 +1,13 @@
 import { and, asc, desc, eq, gt, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Db, Tx } from '../db/client.js';
-import { agents, executors, projects, taskMessages, tasks, users } from '../db/schema.js';
+import { agents, executors, milestones, projects, taskMessages, tasks, users } from '../db/schema.js';
 import { TASK_STATUSES, type TaskMessageType, type TaskStatus } from '../protocol/index.js';
 import type { Actor } from './projects.js';
 import { getProject } from './projects.js';
 import { badRequest, conflict, notFound } from './errors.js';
 import { dropDone, notify, notifyFollowers, type InboxKind } from './notify.js';
+import { getMilestone } from './milestones.js';
 import { findMentions, listPeople } from './people.js';
 import { excerpt } from './text.js';
 
@@ -26,6 +27,8 @@ export interface TaskInput {
   labels?: string[];
   assigneeAgentId?: string | null;
   assigneeUserId?: string | null;
+  /** One of the project's milestones, still open. */
+  milestoneId?: string | null;
 }
 
 export type TaskPatch = Partial<TaskInput> & { archived?: boolean };
@@ -35,6 +38,7 @@ export interface TaskFilter {
   status?: TaskStatus[];
   assigneeAgentId?: string;
   assigneeUserId?: string;
+  milestoneId?: string;
   includeArchived?: boolean;
   q?: string;
   limit?: number;
@@ -49,6 +53,7 @@ export interface TaskView extends Task {
   reporterName: string | null;
   /** The executor the task was sent to, if any. */
   executorName: string | null;
+  milestoneName: string | null;
 }
 
 const reporters = alias(users, 'reporters');
@@ -61,6 +66,7 @@ const taskViewColumns = {
   assigneeUserName: users.name,
   reporterName: reporters.name,
   executorName: executors.name,
+  milestoneName: milestones.name,
 };
 
 function toView(row: {
@@ -71,6 +77,7 @@ function toView(row: {
   assigneeUserName: string | null;
   reporterName: string | null;
   executorName: string | null;
+  milestoneName: string | null;
 }): TaskView {
   const { task, ...rest } = row;
   return { ...task, ...rest };
@@ -87,7 +94,7 @@ function truncate(content: string): string {
   return `${content.slice(0, MAX_MESSAGE_CHARS)}\n[truncated: ${omitted} characters omitted]`;
 }
 
-async function checkAssignees(db: Db, workspaceId: string, projectId: string, input: TaskPatch) {
+async function checkReferences(db: Db, workspaceId: string, projectId: string, input: TaskPatch) {
   if (input.assigneeAgentId) {
     const [a] = await db
       .select({ id: agents.id })
@@ -99,6 +106,11 @@ async function checkAssignees(db: Db, workspaceId: string, projectId: string, in
     const people = await listPeople(db, workspaceId, projectId);
     if (!people.some((p) => p.id === input.assigneeUserId)) throw badRequest('That person does not see this project');
   }
+  if (input.milestoneId) {
+    const milestone = await getMilestone(db, workspaceId, input.milestoneId);
+    if (milestone.projectId !== projectId) throw badRequest('That milestone belongs to another project');
+    if (milestone.closedAt) throw badRequest(`Milestone ${milestone.name} is closed`);
+  }
 }
 
 export async function listTasks(db: Db, workspaceId: string, filter: TaskFilter = {}): Promise<TaskView[]> {
@@ -107,6 +119,7 @@ export async function listTasks(db: Db, workspaceId: string, filter: TaskFilter 
   if (filter.status?.length) conds.push(inArray(tasks.status, filter.status));
   if (filter.assigneeAgentId) conds.push(eq(tasks.assigneeAgentId, filter.assigneeAgentId));
   if (filter.assigneeUserId) conds.push(eq(tasks.assigneeUserId, filter.assigneeUserId));
+  if (filter.milestoneId) conds.push(eq(tasks.milestoneId, filter.milestoneId));
   if (!filter.includeArchived) conds.push(eq(tasks.archived, false));
   if (filter.q?.trim()) {
     const like = `%${filter.q.trim().replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
@@ -120,6 +133,7 @@ export async function listTasks(db: Db, workspaceId: string, filter: TaskFilter 
     .leftJoin(users, eq(users.id, tasks.assigneeUserId))
     .leftJoin(reporters, eq(reporters.id, tasks.reporterUserId))
     .leftJoin(executors, eq(executors.id, tasks.executorId))
+    .leftJoin(milestones, eq(milestones.id, tasks.milestoneId))
     .where(and(...conds))
     .orderBy(desc(tasks.updatedAt))
     .limit(Math.min(filter.limit ?? 500, 500));
@@ -135,6 +149,7 @@ export async function getTask(db: Db, workspaceId: string, key: string): Promise
     .leftJoin(users, eq(users.id, tasks.assigneeUserId))
     .leftJoin(reporters, eq(reporters.id, tasks.reporterUserId))
     .leftJoin(executors, eq(executors.id, tasks.executorId))
+    .leftJoin(milestones, eq(milestones.id, tasks.milestoneId))
     .where(and(eq(tasks.workspaceId, workspaceId), eq(tasks.key, key)));
   if (!row) throw notFound(`Task ${key}`);
   return toView(row);
@@ -191,7 +206,7 @@ export async function createTask(
   if (!title) throw badRequest('title is required');
   const project = await getProject(db, workspaceId, projectSlug);
   if (project.archived) throw badRequest(`Project ${projectSlug} is archived`);
-  await checkAssignees(db, workspaceId, project.id, input);
+  await checkReferences(db, workspaceId, project.id, input);
   const key = await db.transaction(async (tx) => {
     // Row lock on the project: two creates never get the same number.
     const [{ seq }] = await tx
@@ -213,6 +228,7 @@ export async function createTask(
         labels: cleanLabels(input.labels) ?? [],
         assigneeAgentId: input.assigneeAgentId ?? project.defaultAgentId ?? null,
         assigneeUserId: input.assigneeUserId ?? null,
+        milestoneId: input.milestoneId ?? null,
         reporterUserId: actor.principal.userId,
       })
       .returning();
@@ -234,7 +250,7 @@ async function notifyAssignee(tx: Tx, actor: Actor, task: Task, message: TaskMes
 }
 
 /** Field names as the timeline says them, where they differ from the API's. */
-const FIELD_WORDS: Record<string, string> = { assigneeAgentId: 'agent', assigneeUserId: 'assignee' };
+const FIELD_WORDS: Record<string, string> = { assigneeAgentId: 'agent', assigneeUserId: 'assignee', milestoneId: 'milestone' };
 
 const PATCHABLE = [
   'title',
@@ -243,6 +259,7 @@ const PATCHABLE = [
   'labels',
   'assigneeAgentId',
   'assigneeUserId',
+  'milestoneId',
   'archived',
 ] as const;
 
@@ -259,9 +276,11 @@ export async function updateTask(db: Db, actor: Actor, key: string, patch: TaskP
   if (patch.priority !== undefined && !PRIORITIES.includes(patch.priority)) {
     throw badRequest('Unknown priority');
   }
-  // Who is already on the task may have lost the project since: sending them again is no change.
-  const assigned = patch.assigneeUserId === current.assigneeUserId ? { ...patch, assigneeUserId: undefined } : patch;
-  await checkAssignees(db, workspaceId, current.projectId, assigned);
+  // Who is already on the task may have lost the project since, and its milestone may be closed: sending them again is no change.
+  const referenced = { ...patch };
+  if (patch.assigneeUserId === current.assigneeUserId) delete referenced.assigneeUserId;
+  if (patch.milestoneId === current.milestoneId) delete referenced.milestoneId;
+  await checkReferences(db, workspaceId, current.projectId, referenced);
   const next: TaskPatch = {
     ...patch,
     title: patch.title?.trim(),

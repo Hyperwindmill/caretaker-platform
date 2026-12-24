@@ -1769,3 +1769,139 @@ span.users__role {
   background: var(--surface-3);
   color: var(--accent-cyan);
 }
+
+/* --- Milestones ---------------------------------------------------------- */
+
+.milestones {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  padding: 12px 24px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+/* Many milestones scroll; adding one stays in reach. */
+.milestones__list {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.milestones__actions {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+/* The edge carries the colour of how close the date is. */
+.milestone {
+  position: relative;
+  flex: 0 0 230px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid;
+  border-radius: var(--radius-md);
+  transition: var(--transition-fast);
+}
+
+.milestone:hover {
+  background: var(--surface-2);
+}
+
+.milestone--on {
+  background: var(--surface-3);
+  border-top-color: oklch(1 0 0 / 0.25);
+  border-right-color: oklch(1 0 0 / 0.25);
+  border-bottom-color: oklch(1 0 0 / 0.25);
+}
+
+.milestone__select {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  padding: 9px 12px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: inherit;
+  cursor: pointer;
+}
+
+.milestone__name {
+  padding-right: 20px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.milestone__progress {
+  width: 100%;
+}
+
+.milestone__foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.milestone__due {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.milestone__edit {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
+
+.milestone__manage {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.milestone__standing {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 8px;
+}
+
+.milestone-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  font-size: 12px;
+}
+
+.milestone-chip svg {
+  flex-shrink: 0;
+}
+
+.milestone-chip__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card__milestone {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}

@@ -200,6 +200,25 @@ describe('MCP server', () => {
     assert.ok(!tools.some((t) => /token/.test(t.name)));
   });
 
+  it('manages milestones by name and puts tasks in them', async () => {
+    await call('project_create', { slug: 'ship', name: 'Ship' });
+    await call('milestone_create', { project: 'ship', name: 'Beta', due_date: '2027-01-31' });
+    await assert.rejects(call('milestone_create', { project: 'ship', name: 'GA', due_date: 'soon' }));
+    const task = await call('task_create', { project: 'ship', title: 'One', milestone: 'beta' });
+    assert.equal(task.milestone, 'Beta');
+    await call('task_create', { project: 'ship', title: 'Two' });
+    assert.deepEqual((await call('task_list', { project: 'ship', milestone: 'Beta' })).map((t: any) => t.key), ['ship-1']);
+    await assert.rejects(call('task_list', { milestone: 'Beta' }), /needs project/);
+    await call('task_set_status', { key: 'ship-1', status: 'done' });
+    const [m] = await call('milestone_list', { project: 'ship' });
+    assert.deepEqual([m.name, m.dueDate, m.done, m.total], ['Beta', '2027-01-31', 1, 1]);
+    assert.equal((await call('task_update', { key: 'ship-1', title: 'Uno' })).milestone, 'Beta', 'left alone when not given');
+    assert.equal((await call('task_update', { key: 'ship-1', milestone: null })).milestone, null);
+    assert.ok((await call('milestone_update', { project: 'ship', milestone: 'Beta', closed: true })).closedAt);
+    assert.deepEqual(await call('milestone_list'), []);
+    assert.deepEqual(await call('milestone_delete', { project: 'ship', milestone: 'Beta' }), { deleted: 'Beta' });
+  });
+
   it('stops answering a revoked token', async () => {
     const other = await web('POST', '/api/tokens', { name: 'short-lived' });
     const c = await connect(other.json.secret);

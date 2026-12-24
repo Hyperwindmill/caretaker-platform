@@ -43,6 +43,22 @@ export interface ChecklistItem {
   status: 'pending' | 'in_progress' | 'done' | 'skipped';
 }
 
+/** A date a project works towards; its progress is counted from its tasks. */
+export interface Milestone {
+  id: string;
+  projectId: string;
+  projectSlug: string;
+  name: string;
+  description: string | null;
+  /** YYYY-MM-DD, the same day for everyone. */
+  dueDate: string;
+  /** Closed, it takes no more tasks. */
+  closedAt: string | null;
+  done: number;
+  /** An archived task counts only if it was done. */
+  total: number;
+}
+
 export interface Task {
   id: string;
   key: string;
@@ -55,6 +71,8 @@ export interface Task {
   archived: boolean;
   assigneeAgentId: string | null;
   assigneeUserId: string | null;
+  milestoneId: string | null;
+  milestoneName: string | null;
   checklist: ChecklistItem[];
   branch: string | null;
   pullRequestUrl: string | null;
@@ -237,6 +255,7 @@ export interface TaskQuery {
   q?: string;
   archived?: boolean;
   agent?: string;
+  milestone?: string;
 }
 
 function query(params: TaskQuery): string {
@@ -245,6 +264,7 @@ function query(params: TaskQuery): string {
   if (params.q?.trim()) s.set('q', params.q.trim());
   if (params.archived) s.set('archived', 'true');
   if (params.agent) s.set('agent', params.agent);
+  if (params.milestone) s.set('milestone', params.milestone);
   const str = s.toString();
   return str ? `?${str}` : '';
 }
@@ -270,6 +290,17 @@ export const api = {
   revokeAccess: (slug: string, who: Pick<AccessEntry, 'kind' | 'id'>) =>
     request<{ access: ProjectAccess }>('DELETE', `/projects/${slug}/access/${who.kind}/${who.id}`).then((r) => r.access),
 
+  /** Closed ones included, of one project or of all. */
+  milestones: (project?: string) =>
+    request<{ milestones: Milestone[] }>('GET', `${project ? `/projects/${project}` : ''}/milestones?closed=true`).then(
+      (r) => r.milestones,
+    ),
+  createMilestone: (project: string, input: { name: string; dueDate: string; description?: string }) =>
+    request<{ milestone: Milestone }>('POST', `/projects/${project}/milestones`, input).then((r) => r.milestone),
+  updateMilestone: (id: string, patch: { name?: string; dueDate?: string; description?: string; closed?: boolean }) =>
+    request<{ milestone: Milestone }>('PATCH', `/milestones/${id}`, patch).then((r) => r.milestone),
+  deleteMilestone: (id: string) => request<{ ok: true }>('DELETE', `/milestones/${id}`),
+
   tasks: (params: TaskQuery & { project?: string }) =>
     request<{ tasks: Task[] }>(
       'GET',
@@ -285,9 +316,10 @@ export const api = {
       labels?: string[];
       assigneeAgentId?: string | null;
       assigneeUserId?: string | null;
+      milestoneId?: string | null;
     },
   ) => request<{ task: Task }>('POST', `/projects/${project}/tasks`, input).then((r) => r.task),
-  updateTask: (key: string, patch: Partial<Pick<Task, 'title' | 'objective' | 'priority' | 'labels' | 'assigneeAgentId' | 'assigneeUserId' | 'archived'>>) =>
+  updateTask: (key: string, patch: Partial<Pick<Task, 'title' | 'objective' | 'priority' | 'labels' | 'assigneeAgentId' | 'assigneeUserId' | 'milestoneId' | 'archived'>>) =>
     request<{ task: Task }>('PATCH', `/tasks/${key}`, patch).then((r) => r.task),
   /** Without an executor, a task not sent yet goes to its project's default. */
   activate: (key: string, executorId?: string) =>

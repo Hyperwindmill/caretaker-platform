@@ -14,6 +14,7 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  date,
   foreignKey,
   index,
   integer,
@@ -331,6 +332,32 @@ export const projectExecutors = pgTable(
   (t) => [primaryKey({ columns: [t.projectId, t.executorId] })],
 );
 
+/**
+ * A date a project works towards. Its tasks point at it, and how far it is
+ * comes from them: nothing about its progress is stored.
+ */
+export const milestones = pgTable(
+  'milestones',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description'),
+    /** A calendar day (YYYY-MM-DD), the same for everyone whatever their time zone. */
+    dueDate: date('due_date', { mode: 'string' }).notNull(),
+    /** Set: it is over, reached or given up. It takes no more tasks. */
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('milestones_project_name_idx').on(t.projectId, sql`lower(${t.name})`)],
+);
+
 export const tasks = pgTable(
   'tasks',
   {
@@ -354,6 +381,8 @@ export const tasks = pgTable(
     /** The person who follows the task; the agent above does the work. */
     assigneeUserId: uuid('assignee_user_id').references(() => users.id, { onDelete: 'set null' }),
     reporterUserId: uuid('reporter_user_id').references(() => users.id, { onDelete: 'set null' }),
+    /** One of its project's milestones. */
+    milestoneId: uuid('milestone_id').references(() => milestones.id, { onDelete: 'set null' }),
     checklist: jsonb('checklist').$type<ChecklistItem[]>().notNull().default(sql`'[]'::jsonb`),
     branch: text('branch'),
     pullRequestUrl: text('pull_request_url'),
@@ -373,6 +402,7 @@ export const tasks = pgTable(
     uniqueIndex('tasks_workspace_key_idx').on(t.workspaceId, t.key),
     uniqueIndex('tasks_project_seq_idx').on(t.projectId, t.seq),
     index('tasks_project_idx').on(t.projectId),
+    index('tasks_milestone_idx').on(t.milestoneId),
     index('tasks_status_idx').on(t.workspaceId, t.status),
   ],
 );
