@@ -2,7 +2,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from 'drizzle-orm';
 import { inWorkspace, type Db } from './client.js';
-import { executors, groupMembers, groups, inboxItems, members, projectAccess, projectExecutors, projects, sessions, taskMessages, taskLinks, tasks, users, workspaces } from './schema.js';
+import { connectors, connectorSecrets, executors, groupMembers, groups, inboxItems, members, projectAccess, projectExecutors, projects, sessions, taskMessages, taskLinks, tasks, taskSources, users, workspaces } from './schema.js';
 import { createTestDb } from '../test/db.js';
 
 /** Drizzle wraps the driver error: match on the Postgres message underneath. */
@@ -165,6 +165,35 @@ describe('row-level security', () => {
     assert.equal(rows.length, 0);
     await assert.rejects(
       inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.insert(groups).values({ workspaceId: wsB, name: 'x' })),
+      pgError(/row-level security/),
+    );
+  });
+
+  it('shows connectors and external tasks with their project, and never a token', async () => {
+    const [zed] = await db.insert(users).values({ oidcIssuer: 'i', oidcSubject: 'zoe', name: 'Zoe' }).returning();
+    await db.insert(members).values({ workspaceId: wsB, userId: zed.id });
+    const [vault] = await db.insert(projects).values({ workspaceId: wsB, slug: 'vault', name: 'Vault', visibility: 'private' }).returning();
+    const [task] = await db.insert(tasks).values({ workspaceId: wsB, projectId: vault.id, key: 'vault-1', seq: 1, title: 'x' }).returning();
+    const connector = { workspaceId: wsB, projectId: vault.id, type: 'youtrack' as const, name: 'YT', config: { baseUrl: 'https://x', query: 'q' } };
+    const [c] = await db.insert(connectors).values(connector).returning();
+    await db.insert(connectorSecrets).values({ workspaceId: wsB, connectorId: c.id, secret: 'sealed' });
+    const source = { type: 'youtrack' as const, connectorName: 'YT', externalId: '2-1', externalKey: 'P-1', url: 'https://x', state: 'Open' };
+    await db.insert(taskSources).values({ workspaceId: wsB, taskId: task.id, connectorId: c.id, ...source });
+    const seen = (workspaceId: string, userId: string | null) =>
+      inWorkspace(db, { workspaceId, userId }, async (tx) => [
+        (await tx.select().from(connectors)).length,
+        (await tx.select({ id: connectorSecrets.connectorId }).from(connectorSecrets)).length,
+        (await tx.select().from(taskSources)).length,
+      ]);
+    assert.deepEqual(await seen(wsB, null), [1, 1, 1]);
+    assert.deepEqual(await seen(wsB, zed.id), [0, 0, 0]);
+    assert.deepEqual(await seen(wsA, null), [0, 0, 0]);
+    await assert.rejects(
+      inWorkspace(db, { workspaceId: wsB, userId: null }, (tx) => tx.select().from(connectorSecrets)),
+      pgError(/permission denied/),
+    );
+    await assert.rejects(
+      inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.insert(connectors).values(connector)),
       pgError(/row-level security/),
     );
   });

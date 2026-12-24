@@ -34,7 +34,19 @@ import { listPeople } from './services/people.js';
 import { listMembers, MEMBER_ROLES, updateMember } from './services/members.js';
 import { addToGroup, createGroup, deleteGroup, listGroups, removeFromGroup, updateGroup } from './services/groups.js';
 import { getProjectAccess, grantAccess, revokeAccess, setProjectVisibility, type AccessKind } from './services/access.js';
-import { commentOnTask, editTask } from './services/task_actions.js';
+import { commentOnTask, editTask, sendNewText } from './services/task_actions.js';
+import {
+  CONNECTOR_TYPES,
+  createConnector,
+  deleteConnector,
+  getConnector,
+  listConnectors,
+  previewConnector,
+  requireBox,
+  updateConnector,
+  type ConnectorRuntime,
+} from './services/connectors.js';
+import { syncConnector } from './services/connector_sync.js';
 import { setTaskChecklist } from './services/checklist.js';
 import { linkTasks, listTaskLinks, TASK_RELATIONS, unlinkTasks } from './services/links.js';
 import {
@@ -63,6 +75,8 @@ export interface AppOptions {
   webDir?: string;
   oidc: OidcProvider;
   allowedEmails?: string[];
+  /** Left out, connectors are off. */
+  connectors?: ConnectorRuntime;
 }
 
 /** Only same-site paths may be a post-login destination. */
@@ -91,7 +105,7 @@ const taskCreate = z.object({
   assigneeAgentId: z.string().uuid().nullish(),
   assigneeUserId: z.string().uuid().nullish(),
 });
-const taskPatch = taskCreate.partial().extend({ archived: z.boolean().optional() });
+const taskPatch = taskCreate.partial().extend({ archived: z.boolean().optional(), agentNotes: z.string().optional() });
 
 async function body<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
   let raw: unknown;
@@ -226,15 +240,82 @@ export function createApp(opts: AppOptions) {
 
   // --- Session-authenticated API --------------------------------------------
 
+  const signedIn = async (c: Context<Env>) => {
+    const token = getCookie(c, SESSION_COOKIE);
+    const principal = token ? await principalForSession(db, token) : null;
+    if (principal) c.set('principal', principal);
+    return !!principal;
+  };
+
+  // Connectors call another server, so these requests have no transaction
+  // around them: the services open their own, also through inWorkspace.
+  const connectors = new Hono<Env>();
+  const runtime: ConnectorRuntime = opts.connectors ?? {
+    box: null,
+    http: () => Promise.reject(new Error('Connectors are off')),
+  };
+  const connectorInput = z.object({
+    type: z.enum(CONNECTOR_TYPES),
+    name: z.string(),
+    projectSlug: z.string(),
+    baseUrl: z.string(),
+    query: z.string(),
+    token: z.string(),
+  });
+  /** Starts a round and does not wait for it: the page asks how it is going. */
+  const startSync = (id: string) =>
+    void syncConnector(db, runtime, id, { all: true }).catch((err) => console.error(`Connector ${id}:`, err));
+  connectors.use('*', async (c, next) => ((await signedIn(c)) ? next() : c.json({ error: 'Not signed in' }, 401)));
+  connectors.get('/', async (c) =>
+    c.json({
+      enabled: !!runtime.box,
+      connectors: await inWorkspace(db, c.get('principal'), (tx) => listConnectors(tx, c.get('principal'))),
+    }),
+  );
+  connectors.post('/', async (c) => {
+    const connector = await createConnector(db, runtime, actor(c), await body(c, connectorInput));
+    startSync(connector.id);
+    return c.json({ connector }, 201);
+  });
+  connectors.post('/preview', async (c) => {
+    const input = await body(
+      c,
+      connectorInput
+        .pick({ type: true, baseUrl: true, query: true })
+        .extend({ token: z.string().optional(), connectorId: z.string().uuid().optional() }),
+    );
+    return c.json({ preview: await previewConnector(db, runtime, actor(c), input) });
+  });
+  connectors.get('/:id', async (c) => {
+    const id = uuidParam(c.req.param('id'));
+    return c.json({ connector: await inWorkspace(db, c.get('principal'), (tx) => getConnector(tx, actor(c), id)) });
+  });
+  connectors.patch('/:id', async (c) => {
+    const patch = await body(c, connectorInput.omit({ type: true, projectSlug: true }).partial());
+    const connector = await updateConnector(db, runtime, actor(c), uuidParam(c.req.param('id')), patch);
+    startSync(connector.id);
+    return c.json({ connector });
+  });
+  connectors.post('/:id/sync', async (c) => {
+    requireBox(runtime);
+    const id = uuidParam(c.req.param('id'));
+    await inWorkspace(db, c.get('principal'), (tx) => getConnector(tx, actor(c), id));
+    startSync(id);
+    return c.json({ ok: true }, 202);
+  });
+  connectors.delete('/:id', async (c) => {
+    const id = uuidParam(c.req.param('id'));
+    await inWorkspace(db, c.get('principal'), (tx) => deleteConnector(tx, actor(c), id));
+    return c.json({ ok: true });
+  });
+  app.route('/api/connectors', connectors);
+
   // Every API request on behalf of a person runs in one transaction confined
   // to what they see in their workspace by row-level security (see inWorkspace). The session
   // lookup itself happens before, as the owner role.
   const requireSession: MiddlewareHandler<Env> = async (c, next) => {
-    const token = getCookie(c, SESSION_COOKIE);
-    const principal = token ? await principalForSession(db, token) : null;
-    if (!principal) return c.json({ error: 'Not signed in' }, 401);
-    c.set('principal', principal);
-    await inWorkspace(db, principal, async (tx) => {
+    if (!(await signedIn(c))) return c.json({ error: 'Not signed in' }, 401);
+    await inWorkspace(db, c.get('principal'), async (tx) => {
       c.set('db', tx as unknown as Db);
       await next();
       // A handler that failed has already been answered by onError: roll back.
@@ -310,6 +391,7 @@ export function createApp(opts: AppOptions) {
     assigneeAgentId: c.req.query('agent') || undefined,
     assigneeUserId: c.req.query('user') === 'me' ? c.get('principal').userId : c.req.query('user') || undefined,
     includeArchived: c.req.query('archived') === 'true',
+    connectorId: c.req.query('source') ? uuidParam(c.req.query('source')!) : undefined,
     q: c.req.query('q'),
   });
 
@@ -337,6 +419,9 @@ export function createApp(opts: AppOptions) {
     const opts = await optionalBody(c, z.object({ executorId: z.string().uuid().optional() }));
     return c.json({ task: await activateTask(c.get('db'), actor(c), c.req.param('key'), opts) });
   });
+  api.post('/tasks/:key/send-text', async (c) =>
+    c.json({ task: await sendNewText(c.get('db'), actor(c), c.req.param('key')) }),
+  );
   api.post('/tasks/:key/pause', async (c) =>
     c.json({ task: await pauseTask(c.get('db'), actor(c), c.req.param('key')) }),
   );
