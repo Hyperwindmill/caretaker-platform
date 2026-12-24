@@ -1,15 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router';
-import { api, type User } from '../api';
+import { api } from '../api';
 import { SourceTag } from '../components/bits';
 import { fullTime, relativeTime } from '../format';
 
-/** Where external tasks come from. Everyone sees which connectors there are; administrators change them. */
-export function ConnectorsPage({ user }: { user: User }) {
+/** Where external tasks come from. For administrators. */
+export function ConnectorsPage() {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const admin = user.role === 'admin';
   const connectors = useQuery({
     queryKey: ['connectors'],
     queryFn: api.connectors,
@@ -27,19 +26,16 @@ export function ConnectorsPage({ user }: { user: User }) {
     <>
       <header className="topbar">
         <h1 className="topbar__title">Connectors</h1>
-        {admin && (
-          <div className="topbar__actions">
-            <button className="btn btn--primary" disabled={off} onClick={() => navigate('/connectors/new')}>
-              <Plus size={14} /> New connector
-            </button>
-          </div>
-        )}
+        <div className="topbar__actions">
+          <button className="btn btn--primary" disabled={off} onClick={() => navigate('/connectors/new')}>
+            <Plus size={14} /> New connector
+          </button>
+        </div>
       </header>
       <div className="content content--padded">
         <p className="muted" style={{ marginTop: 0, maxWidth: 720 }}>
           A connector brings issues from another tracker in here as external tasks, and keeps their title, text and
           comments up to date. It only reads: nothing is ever written to the other side.
-          {!admin && ' Administrators manage connectors.'}
         </p>
         {off && (
           <div className="notice-banner">
@@ -87,33 +83,31 @@ export function ConnectorsPage({ user }: { user: User }) {
                     </div>
                   </div>
                 )}
-                {admin && (
-                  <div className="connector__actions">
-                    <button className="btn" disabled={off || c.syncing || sync.isPending} onClick={() => sync.mutate(c.id)}>
-                      <RefreshCw size={13} /> Sync now
-                    </button>
-                    <button
-                      className="btn btn--ghost btn--icon"
-                      aria-label={`Edit ${c.name}`}
-                      disabled={off}
-                      onClick={() => navigate(`/connectors/${c.id}`)}
-                    >
-                      <Pencil size={14} />
-                    </button>
-                    <button
-                      className="btn btn--ghost btn--icon btn--danger"
-                      aria-label={`Remove ${c.name}`}
-                      disabled={remove.isPending}
-                      onClick={() =>
-                        confirm(
-                          `Remove ${c.name}? Its tasks stay, with the link to the original, and are no longer updated. A new connector for the same issues imports them again.`,
-                        ) && remove.mutate(c.id)
-                      }
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                )}
+                <div className="connector__actions">
+                  <button className="btn" disabled={off || c.syncing || sync.isPending} onClick={() => sync.mutate(c.id)}>
+                    <RefreshCw size={13} /> Sync now
+                  </button>
+                  <button
+                    className="btn btn--ghost btn--icon"
+                    aria-label={`Edit ${c.name}`}
+                    disabled={off}
+                    onClick={() => navigate(`/connectors/${c.id}`)}
+                  >
+                    <Pencil size={14} />
+                  </button>
+                  <button
+                    className="btn btn--ghost btn--icon btn--danger"
+                    aria-label={`Remove ${c.name}`}
+                    disabled={remove.isPending}
+                    onClick={() =>
+                      confirm(
+                        `Remove ${c.name}? Its tasks stay, with the link to the original, and are no longer updated. A new connector for the same issues imports them again.`,
+                      ) && remove.mutate(c.id)
+                    }
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
               </div>
             ))}
           </div>

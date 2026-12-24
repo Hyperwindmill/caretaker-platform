@@ -23,6 +23,14 @@ export function Layout({ user, children }: { user: User; children: ReactNode }) 
   const waiting = useQuery({ queryKey: ['inbox', 'count'], queryFn: api.inboxCount, refetchInterval: 30_000 });
   const [creating, setCreating] = useState<'project' | 'board' | null>(null);
 
+  const admin = user.role === 'admin';
+  // Not only for administrators: a group's managers invite people to it.
+  const groupsLink = (
+    <NavLink to="/groups" className="nav-link">
+      <Users size={16} /> Groups
+    </NavLink>
+  );
+
   const [searching, setSearching] = useState(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -117,17 +125,9 @@ export function Layout({ user, children }: { user: User; children: ReactNode }) 
           <div className="sidebar__label">
             <span className="section-label">Workspace</span>
           </div>
-          <NavLink to="/users" className="nav-link">
-            <UserIcon size={16} /> Users
-          </NavLink>
-          <NavLink to="/groups" className="nav-link">
-            <Users size={16} /> Groups
-          </NavLink>
+          {!admin && groupsLink}
           <NavLink to="/executors" className="nav-link">
             <Server size={16} /> Executors
-          </NavLink>
-          <NavLink to="/connectors" className="nav-link">
-            <Plug size={16} /> Connectors
           </NavLink>
           <NavLink to="/agents" className="nav-link">
             <Bot size={16} /> Agents
@@ -136,6 +136,21 @@ export function Layout({ user, children }: { user: User; children: ReactNode }) 
             <KeyRound size={16} /> Access tokens
           </NavLink>
         </div>
+
+        {admin && (
+          <div className="sidebar__section">
+            <div className="sidebar__label">
+              <span className="section-label">Administration</span>
+            </div>
+            <NavLink to="/users" className="nav-link">
+              <UserIcon size={16} /> Users
+            </NavLink>
+            {groupsLink}
+            <NavLink to="/connectors" className="nav-link">
+              <Plug size={16} /> Connectors
+            </NavLink>
+          </div>
+        )}
 
         <div className="sidebar__footer">
           <span className="avatar">{initials(user.name)}</span>
