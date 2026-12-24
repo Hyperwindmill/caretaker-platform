@@ -1,20 +1,23 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Plus, Search } from 'lucide-react';
-import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { useMemo, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, type TaskStatus } from '../api';
 import { ExecutorBinding } from '../components/ExecutorBinding';
+import { MilestoneChip, MilestoneStrip, NewMilestoneButton } from '../components/Milestones';
 import { ProjectAccessButton } from '../components/ProjectAccess';
 import { PriorityLabel, Progress, StatusBadge } from '../components/bits';
 import { fullTime, relativeTime, STATUS_COLORS, STATUS_ORDER } from '../format';
 
-/** The task list: all tasks of the workspace, or one project's at /projects/:slug. */
+/** The task list: all tasks of the workspace, or one project's at /projects/:slug (?milestone=<id> for one milestone's). */
 export function TasksPage() {
   const { slug } = useParams();
   const navigate = useNavigate();
   const [statuses, setStatuses] = useState<TaskStatus[]>([]);
   const [q, setQ] = useState('');
   const [archived, setArchived] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const milestone = (slug && params.get('milestone')) || undefined;
 
   const project = useQuery({
     queryKey: ['project', slug],
@@ -22,10 +25,13 @@ export function TasksPage() {
     enabled: !!slug,
   });
   const tasks = useQuery({
-    queryKey: ['tasks', { slug, statuses, q, archived }],
-    queryFn: () => api.tasks({ project: slug, status: statuses, q, archived }),
+    queryKey: ['tasks', { slug, statuses, q, archived, milestone }],
+    queryFn: () => api.tasks({ project: slug, status: statuses, q, archived, milestone }),
     placeholderData: keepPreviousData,
   });
+
+  const milestones = useQuery({ queryKey: ['milestones', slug ?? null], queryFn: () => api.milestones(slug) });
+  const milestoneOf = useMemo(() => new Map(milestones.data?.map((m) => [m.id, m])), [milestones.data]);
 
   const toggle = (s: TaskStatus) =>
     setStatuses((cur) => (cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s]));
@@ -33,6 +39,7 @@ export function TasksPage() {
   // Not found, or private and not for this person: the same answer.
   if (slug && project.error) return <div className="empty">{project.error.message}</div>;
 
+  const newTask = slug ? `/tasks/new?${new URLSearchParams({ project: slug, ...(milestone ? { milestone } : {}) })}` : '/tasks/new';
   const title = slug ? (project.data?.name ?? slug) : 'All tasks';
 
   return (
@@ -58,11 +65,21 @@ export function TasksPage() {
               onChange={(e) => setQ(e.target.value)}
             />
           </div>
-          <button className="btn btn--primary" onClick={() => navigate(slug ? `/tasks/new?project=${encodeURIComponent(slug)}` : '/tasks/new')}>
+          <button className="btn btn--primary" onClick={() => navigate(newTask)}>
             <Plus size={14} /> New task
           </button>
         </div>
       </header>
+
+      {slug && !!milestones.data?.length && (
+        <MilestoneStrip
+          key={slug}
+          projectSlug={slug}
+          milestones={milestones.data}
+          selected={milestone}
+          onSelect={(id) => setParams(id ? { milestone: id } : {}, { replace: true })}
+        />
+      )}
 
       <div className="filters">
         {STATUS_ORDER.map((s) => (
@@ -76,6 +93,7 @@ export function TasksPage() {
           </button>
         ))}
         <div className="filters__right">
+          {slug && milestones.data?.length === 0 && <NewMilestoneButton projectSlug={slug} />}
           <label className="checkbox-label">
             <input type="checkbox" checked={archived} onChange={(e) => setArchived(e.target.checked)} />
             Show archived
@@ -89,7 +107,7 @@ export function TasksPage() {
         ) : tasks.data?.length === 0 ? (
           <div className="empty">
             <div className="empty__title">No tasks here yet</div>
-            {statuses.length || q ? 'Nothing matches these filters.' : 'Create the first one with New task.'}
+            {statuses.length || q || milestone ? 'Nothing matches these filters.' : 'Create the first one with New task.'}
           </div>
         ) : (
           <table className="table">
@@ -102,6 +120,7 @@ export function TasksPage() {
                   P
                 </th>
                 <th style={{ width: 150 }}>Assignee</th>
+                <th style={{ width: 150 }}>Milestone</th>
                 <th style={{ width: 130 }}>Checklist</th>
                 {!slug && <th style={{ width: 140 }}>Project</th>}
                 <th style={{ width: 110 }}>Updated</th>
@@ -133,6 +152,13 @@ export function TasksPage() {
                   </td>
                   <td className={t.assigneeAgentName || t.assigneeUserName ? undefined : 'faint'}>
                     {[t.assigneeUserName, t.assigneeAgentName].filter(Boolean).join(' · ') || 'Unassigned'}
+                  </td>
+                  <td>
+                    {t.milestoneId && milestoneOf.has(t.milestoneId) ? (
+                      <MilestoneChip milestone={milestoneOf.get(t.milestoneId)!} />
+                    ) : (
+                      <span className="faint">{t.milestoneName ?? '—'}</span>
+                    )}
                   </td>
                   <td>
                     <Progress items={t.checklist} />

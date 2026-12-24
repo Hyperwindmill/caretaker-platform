@@ -83,6 +83,15 @@ email the provider does not vouch for never opens an existing account. When
 upgrading a tracker that already has users, have them sign in once before you
 change provider: that is when their email is recorded as verified.
 
+## Milestones
+
+A project can have **milestones**, each with a due date, and a task can belong to
+one of them. They stand above the project's tasks with the percentage of tasks
+done, in the colour of how close the date is: green, yellow from 14 days
+before, orange from 3 days before, red when late, blue once every task is done.
+Click one to see only its tasks. An archived task counts only if it was done;
+a closed milestone takes no more tasks.
+
 ## Connect caretaker
 
 An executor is a caretaker instance (or the caretaker-tasks board) that does
@@ -127,7 +136,8 @@ changes tasks like the web interface does.
 Tools: `project_list`, `project_get`, `project_create`, `project_update`,
 `project_link_executor`, `task_list`, `task_get`, `task_messages`,
 `task_create`, `task_update`, `task_comment`, `task_activate`, `task_pause`,
-`task_link`, `task_unlink`, `people_list`, `inbox_list`, `inbox_mark_read`,
+`task_link`, `task_unlink`, `milestone_list`, `milestone_create`,
+`milestone_update`, `milestone_delete`, `people_list`, `inbox_list`, `inbox_mark_read`,
 `agent_list`, `agent_create`, `agent_update`, `agent_delete`,
 `executor_list`. Tokens, for executors and for people, are created in the web
 interface only.
