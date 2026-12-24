@@ -5,6 +5,7 @@ import { Link, useLocation, useParams } from 'react-router';
 import { api, type ChecklistItem, type Priority, type Quote, type Task, type TaskMessage, type TaskSource, type TaskStatus } from '../api';
 import { Markdown, QuoteBlock, SourceState, SourceTag, StatusBadge } from '../components/bits';
 import { Composer } from '../components/Composer';
+import { MilestoneField } from '../components/Milestones';
 import { TaskLinks } from '../components/TaskLinks';
 import { TaskTextFields } from '../components/TaskTextFields';
 import { lineDiff } from '../diff';
@@ -69,6 +70,7 @@ export function TaskPage() {
       qc.setQueryData(['task', key], t);
       void qc.invalidateQueries({ queryKey: ['messages', key] });
       void qc.invalidateQueries({ queryKey: ['tasks'] });
+      void qc.invalidateQueries({ queryKey: ['milestones'] });
     },
   });
 
@@ -79,6 +81,7 @@ export function TaskPage() {
       qc.setQueryData(['task', key], t);
       void qc.invalidateQueries({ queryKey: ['messages', key] });
       void qc.invalidateQueries({ queryKey: ['tasks'] });
+      void qc.invalidateQueries({ queryKey: ['milestones'] });
     },
   });
 
@@ -374,6 +377,15 @@ export function TaskPage() {
                     </option>
                   ))}
                 </select>
+              </span>
+
+              <span className="props__key">Milestone</span>
+              <span className="props__value">
+                <MilestoneField
+                  projectSlug={t.projectSlug}
+                  value={t.milestoneId}
+                  onChange={(milestoneId) => update.mutate({ milestoneId })}
+                />
               </span>
 
               <span className="props__key">Labels</span>

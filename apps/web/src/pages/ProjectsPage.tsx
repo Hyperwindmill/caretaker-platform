@@ -3,10 +3,12 @@ import { FolderKanban, GitBranch, Lock, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../api';
+import { MilestoneSummary } from '../components/Milestones';
 import { NewProjectDialog } from '../components/NewProjectDialog';
 
 export function ProjectsPage() {
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
+  const milestones = useQuery({ queryKey: ['milestones', null], queryFn: () => api.milestones() });
   const [creating, setCreating] = useState(false);
   return (
     <>
@@ -45,6 +47,7 @@ export function ProjectsPage() {
                     </>
                   )}
                 </div>
+                <MilestoneSummary milestones={milestones.data?.filter((m) => m.projectId === p.id && !m.closedAt) ?? []} />
               </Link>
             ))}
           </div>

@@ -16,7 +16,7 @@ export function ConnectorsPage({ user }: { user: User }) {
     refetchInterval: (q) => (q.state.data?.connectors.some((c) => c.syncing) ? 2000 : 30_000),
   });
   const refresh = () => {
-    for (const queryKey of [['connectors'], ['tasks']]) void qc.invalidateQueries({ queryKey });
+    for (const queryKey of [['connectors'], ['tasks'], ['milestones']]) void qc.invalidateQueries({ queryKey });
   };
   const sync = useMutation({ mutationFn: api.syncConnector, onSuccess: refresh });
   const remove = useMutation({ mutationFn: api.deleteConnector, onSuccess: refresh });

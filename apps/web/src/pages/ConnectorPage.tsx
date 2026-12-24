@@ -41,7 +41,7 @@ function ConnectorForm({ saved }: { saved?: Connector }) {
         ? api.updateConnector(saved.id, { name, baseUrl, query, token: token || undefined })
         : api.createConnector({ type, name, projectSlug, baseUrl, query, token }),
     onSuccess: () => {
-      for (const queryKey of [['connectors'], ['connector'], ['tasks']]) void qc.invalidateQueries({ queryKey });
+      for (const queryKey of [['connectors'], ['connector'], ['tasks'], ['milestones']]) void qc.invalidateQueries({ queryKey });
       navigate('/connectors');
     },
   });

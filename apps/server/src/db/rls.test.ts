@@ -2,7 +2,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from 'drizzle-orm';
 import { inWorkspace, type Db } from './client.js';
-import { connectors, connectorSecrets, executors, groupMembers, groups, inboxItems, members, projectAccess, projectExecutors, projects, sessions, taskMessages, taskLinks, tasks, taskSources, users, workspaces } from './schema.js';
+import { connectors, connectorSecrets, executors, groupMembers, groups, inboxItems, members, milestones, projectAccess, projectExecutors, projects, sessions, taskMessages, taskLinks, tasks, taskSources, users, workspaces } from './schema.js';
 import { createTestDb } from '../test/db.js';
 
 /** Drizzle wraps the driver error: match on the Postgres message underneath. */
@@ -102,6 +102,18 @@ describe('row-level security', () => {
     );
   });
 
+  it('keeps milestones inside their workspace', async () => {
+    const [beta] = await db.select().from(projects).where(sql`slug = 'beta'`);
+    const milestone = (name: string) => ({ workspaceId: wsB, projectId: beta.id, name, dueDate: '2027-01-31' });
+    await db.insert(milestones).values(milestone('Launch'));
+    assert.equal((await inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.select().from(milestones))).length, 0);
+    assert.equal((await inWorkspace(db, { workspaceId: wsB, userId: null }, (tx) => tx.select().from(milestones))).length, 1);
+    await assert.rejects(
+      inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.insert(milestones).values(milestone('Sneaky'))),
+      pgError(/row-level security/),
+    );
+  });
+
   it('keeps inboxes inside their workspace', async () => {
     const [beta] = await db.select().from(projects).where(sql`slug = 'beta'`);
     const [bruno] = await db.select().from(users).where(sql`name = 'Bruno'`);
@@ -126,14 +138,16 @@ describe('row-level security', () => {
     const [hidden] = await db.insert(projects).values({ workspaceId: wsB, slug: 'hidden', name: 'Hidden', visibility: 'private' }).returning();
     const [task] = await db.insert(tasks).values({ workspaceId: wsB, projectId: hidden.id, key: 'hidden-1', seq: 1, title: 'x' }).returning();
     await db.insert(taskMessages).values({ workspaceId: wsB, taskId: task.id, n: 1, type: 'chat', authorKind: 'user', content: 'x' });
+    await db.insert(milestones).values({ workspaceId: wsB, projectId: hidden.id, name: 'Beta', dueDate: '2027-01-31' });
     const seen = (userId: string | null) =>
       inWorkspace(db, { workspaceId: wsB, userId }, async (tx) => [
         (await tx.select().from(projects)).filter((p) => p.id === hidden.id).length,
         (await tx.select().from(tasks)).filter((t) => t.id === task.id).length,
         (await tx.select().from(taskMessages)).filter((m) => m.taskId === task.id).length,
+        (await tx.select().from(milestones)).filter((m) => m.projectId === hidden.id).length,
       ]);
-    assert.deepEqual(await seen(zed.id), [0, 0, 0]);
-    assert.deepEqual(await seen(null), [1, 1, 1], 'the tracker itself');
+    assert.deepEqual(await seen(zed.id), [0, 0, 0, 0]);
+    assert.deepEqual(await seen(null), [1, 1, 1, 1], 'the tracker itself');
     await assert.rejects(
       inWorkspace(db, { workspaceId: wsB, userId: zed.id }, (tx) =>
         tx.insert(tasks).values({ workspaceId: wsB, projectId: hidden.id, key: 'hidden-2', seq: 2, title: 'x' }),
@@ -141,7 +155,7 @@ describe('row-level security', () => {
       pgError(/row-level security/),
     );
     await db.insert(projectAccess).values({ workspaceId: wsB, projectId: hidden.id, userId: zed.id });
-    assert.deepEqual(await seen(zed.id), [1, 1, 1]);
+    assert.deepEqual(await seen(zed.id), [1, 1, 1, 1]);
     // Without a person set, a private project stays hidden.
     const unset = await db.transaction(async (tx) => {
       await tx.execute(sql`set local role caretaker_app`);

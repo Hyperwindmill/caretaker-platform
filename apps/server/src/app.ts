@@ -47,6 +47,7 @@ import {
   type ConnectorRuntime,
 } from './services/connectors.js';
 import { syncConnector } from './services/connector_sync.js';
+import { createMilestone, deleteMilestone, listMilestones, updateMilestone } from './services/milestones.js';
 import { setTaskChecklist } from './services/checklist.js';
 import { linkTasks, listTaskLinks, TASK_RELATIONS, unlinkTasks } from './services/links.js';
 import {
@@ -104,8 +105,12 @@ const taskCreate = z.object({
   labels: z.array(z.string()).optional(),
   assigneeAgentId: z.string().uuid().nullish(),
   assigneeUserId: z.string().uuid().nullish(),
+  milestoneId: z.string().uuid().nullish(),
 });
 const taskPatch = taskCreate.partial().extend({ archived: z.boolean().optional(), agentNotes: z.string().optional() });
+
+const milestoneCreate = z.object({ name: z.string(), dueDate: z.iso.date(), description: z.string().nullish() });
+const milestonePatch = milestoneCreate.partial().extend({ closed: z.boolean().optional() });
 
 async function body<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
   let raw: unknown;
@@ -386,10 +391,34 @@ export function createApp(opts: AppOptions) {
     return c.json({ access: await revokeAccess(c.get('db'), actor(c), c.req.param('slug'), accessKind(c), id) });
   });
 
+  // Open milestones, or with closed=true all of them: of every project the person sees, or of one.
+  const withClosed = (c: Context<Env>) => c.req.query('closed') === 'true';
+  api.get('/milestones', async (c) =>
+    c.json({ milestones: await listMilestones(c.get('db'), c.get('principal').workspaceId, { includeClosed: withClosed(c) }) }),
+  );
+  api.get('/projects/:slug/milestones', async (c) => {
+    const ws = c.get('principal').workspaceId;
+    const project = await getProject(c.get('db'), ws, c.req.param('slug'));
+    return c.json({ milestones: await listMilestones(c.get('db'), ws, { projectId: project.id, includeClosed: withClosed(c) }) });
+  });
+  api.post('/projects/:slug/milestones', async (c) => {
+    const milestone = await createMilestone(c.get('db'), actor(c), c.req.param('slug'), await body(c, milestoneCreate));
+    return c.json({ milestone }, 201);
+  });
+  api.patch('/milestones/:id', async (c) => {
+    const patch = await body(c, milestonePatch);
+    return c.json({ milestone: await updateMilestone(c.get('db'), actor(c), uuidParam(c.req.param('id')), patch) });
+  });
+  api.delete('/milestones/:id', async (c) => {
+    await deleteMilestone(c.get('db'), actor(c), uuidParam(c.req.param('id')));
+    return c.json({ ok: true });
+  });
+
   const taskQuery = (c: Context<Env>) => ({
     status: parseStatuses(c.req.query('status')),
     assigneeAgentId: c.req.query('agent') || undefined,
     assigneeUserId: c.req.query('user') === 'me' ? c.get('principal').userId : c.req.query('user') || undefined,
+    milestoneId: c.req.query('milestone') ? uuidParam(c.req.query('milestone')!) : undefined,
     includeArchived: c.req.query('archived') === 'true',
     source: c.req.query('source') === 'none' ? 'none' : c.req.query('source') ? uuidParam(c.req.query('source')!) : undefined,
     q: c.req.query('q'),
