@@ -4,6 +4,7 @@ import type { Db } from '../db/client.js';
 import { agents, executors, inboxItems, projects, taskMessages, tasks, users } from '../db/schema.js';
 import type { TaskStatus } from '../protocol/index.js';
 import type { Principal } from './auth.js';
+import { managesExecutor } from './executors.js';
 import { notFound } from './errors.js';
 import type { InboxKind } from './notify.js';
 import type { Mention } from './people.js';
@@ -20,8 +21,8 @@ export interface BlockedTask {
   reason: string | null;
   agentName: string | null;
   executorName: string | null;
-  /** Whether it can be resumed: it lives on an executor. */
-  onExecutor: boolean;
+  /** Whether the person can resume it: it lives on an executor they manage. */
+  canResume: boolean;
   since: Date;
 }
 
@@ -69,6 +70,7 @@ async function listBlocked(db: Db, principal: Principal): Promise<BlockedTask[]>
       agentName: agents.name,
       executorName: executors.name,
       executorTaskId: tasks.executorTaskId,
+      managesExecutor,
       updatedAt: tasks.updatedAt,
     })
     .from(tasks)
@@ -91,7 +93,7 @@ async function listBlocked(db: Db, principal: Principal): Promise<BlockedTask[]>
     .orderBy(taskMessages.taskId, desc(taskMessages.n));
   const since = new Map(moves.map((m) => [m.taskId, m.at]));
   return rows
-    .map(({ id, executorTaskId, updatedAt, ...r }) => ({ ...r, onExecutor: !!executorTaskId, since: since.get(id) ?? updatedAt }))
+    .map(({ id, executorTaskId, managesExecutor, updatedAt, ...r }) => ({ ...r, canResume: !!executorTaskId && managesExecutor, since: since.get(id) ?? updatedAt }))
     .sort((a, b) => b.since.getTime() - a.since.getTime());
 }
 

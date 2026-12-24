@@ -4,12 +4,13 @@ import { isActiveLike } from './format';
 /** What dropping a card in a column does, or why it cannot be done. */
 export type Move = { to: 'status'; status: TaskStatus } | { to: 'pause' } | { to: 'resume' } | { to: null; why: string };
 
-type Card = Pick<Task, 'status' | 'executorId' | 'executorTaskId' | 'executorName'>;
+type Card = Pick<Task, 'status' | 'executorId' | 'executorTaskId' | 'executorName' | 'managesExecutor'>;
 
 /**
  * The rule of the task page, for a drop. A task no executor works on takes
  * the column's first status. Once it was sent to one, its status is the
- * executor's: a person only asks it to pause, or to go on.
+ * executor's: a person only asks it to pause, or, if they manage the
+ * executor, to go on.
  */
 export function moveTo(task: Card, statuses: TaskStatus[]): Move {
   if (statuses.includes(task.status)) return { to: null, why: 'Already here' };
@@ -21,6 +22,7 @@ export function moveTo(task: Card, statuses: TaskStatus[]): Move {
     if (statuses.includes('paused')) return { to: 'pause' };
     return { to: null, why: `${executor} is on it: you can only pause it` };
   }
+  if (!task.managesExecutor) return { to: null, why: `Only who connected ${executor}, or an administrator, can resume it` };
   if (statuses.includes('active') || statuses.includes('planning')) return { to: 'resume' };
   return { to: null, why: `${executor} sets its status: you can only resume it` };
 }

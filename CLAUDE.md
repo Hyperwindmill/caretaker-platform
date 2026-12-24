@@ -109,6 +109,14 @@ pnpm workspace, Node 26, TypeScript, ESM.
   server (`services/paging.ts`), and picked with `components/Picker.tsx`
   (`PersonMenu.tsx` where a menu fits), not a `<select>`. Emails are
   read and searched by administrators only.
+- **An executor belongs to who connected it** (`executors.createdByUserId`,
+  `drizzle/0026`): they and the administrators manage it
+  (`can_manage_executor`, `managesExecutor` in `services/executors.ts`), and
+  only those are in `listExecutors`. The others get its name from the
+  projects and tasks they see, and nothing else. Who is no administrator links
+  their own to a project that has none, changes or removes only their own, and
+  starts or resumes tasks only there; pausing and commenting take no more than
+  seeing the task.
 - **Ownership in protocol v1.** The tracker owns title, objective, priority,
   labels, assignment. The executor owns status, checklist, branch and cycle
   messages; the tracker only mirrors them. Do not make those editable in the

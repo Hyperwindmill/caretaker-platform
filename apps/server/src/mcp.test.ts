@@ -180,7 +180,10 @@ describe('MCP server', () => {
     await assert.rejects(call('project_link_executor', { project: 'web', executor: 'Laptop' }), /executor_project/);
     const linked = await call('project_link_executor', { project: 'web', executor: 'laptop', executor_project: 'acme' });
     assert.equal(linked.defaultExecutorId, ex.json.executor.id);
-    assert.deepEqual(linked.executors, [{ executorId: ex.json.executor.id, executorProjectId: 'acme' }]);
+    assert.deepEqual(
+      linked.executors.map((l: any) => [l.executorId, l.executorProjectId, l.name]),
+      [[ex.json.executor.id, 'acme', 'Laptop']],
+    );
     const task = await call('task_create', { project: 'web', title: 'Ship it', start: true });
     assert.equal(task.executor, 'Laptop');
     const queued = await db

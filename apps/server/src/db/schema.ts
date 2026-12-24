@@ -205,6 +205,8 @@ export const executors = pgTable(
       .references(() => workspaces.id, { onDelete: 'cascade' }),
     /** Label set by the person who created the token. */
     name: text('name').notNull(),
+    /** Who connected it: they and the administrators manage it. Null: only the administrators. */
+    createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
     tokenHash: text('token_hash').notNull().unique(),
     prefix: text('prefix').notNull(),
     kind: executorKind('kind').notNull().default('caretaker'),
@@ -414,6 +416,7 @@ export const tasks = pgTable(
     index('tasks_project_idx').on(t.projectId),
     index('tasks_milestone_idx').on(t.milestoneId),
     index('tasks_status_idx').on(t.workspaceId, t.status),
+    index('tasks_executor_idx').on(t.executorId),
   ],
 );
 

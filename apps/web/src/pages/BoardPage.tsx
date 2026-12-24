@@ -296,7 +296,7 @@ function Card(props: {
         <div className="task-card__foot">
           {t.checklist.length > 0 && <Progress items={t.checklist} />}
           {t.executorId && (
-            <span className="task-card__executor" title={why ?? `Its status comes from ${t.executorName}: you can pause or resume it`}>
+            <span className="task-card__executor" title={why ?? `Its status comes from ${t.executorName}: you can pause${t.managesExecutor ? ' or resume' : ''} it`}>
               {why ? <Lock size={12} aria-label="Cannot be moved" /> : <Server size={12} />} {t.executorName}
             </span>
           )}
