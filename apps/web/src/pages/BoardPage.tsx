@@ -1,13 +1,13 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Globe, Lock, Pencil, Plus, Search, Server, Trash2 } from 'lucide-react';
+import { Globe, Lock, Pencil, Plus, Server, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, type Board, type BoardCards, type BoardColumn, type Milestone, type Task } from '../api';
 import { moveTo, stuck, type Move } from '../board';
 import { AccessDialog } from '../components/AccessDialog';
 import { Avatar, PriorityLabel, Progress, SourceState, SourceTag, StatusBadge } from '../components/bits';
-import { MatchLine, useSettled } from '../components/Search';
-import { searchLink } from '../search';
+import { FilterSelect, MatchLine, SearchBox, useAddressSearch } from '../components/Search';
+import { filterName, searchLink } from '../search';
 import { MilestoneChip } from '../components/Milestones';
 import { BoardDialog } from '../components/BoardDialog';
 import { STATUS_COLORS } from '../format';
@@ -24,9 +24,7 @@ export function BoardPage() {
 function BoardView({ id }: { id: string }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [text, setText] = useState('');
-  const q = useSettled(text);
-  const [user, setUser] = useState('');
+  const { q, setQ } = useAddressSearch();
   const [dialog, setDialog] = useState<'edit' | 'share' | null>(null);
   const [dragged, setDragged] = useState<Task | null>(null);
   const [over, setOver] = useState<number | null>(null);
@@ -37,10 +35,10 @@ function BoardView({ id }: { id: string }) {
   const people = useQuery({ queryKey: ['people'], queryFn: () => api.people() });
   const milestones = useQuery({ queryKey: ['milestones', null], queryFn: () => api.milestones() });
   const milestoneOf = useMemo(() => new Map(milestones.data?.map((m) => [m.id, m])), [milestones.data]);
-  const cardsKey = ['cards', id, { q, user }];
+  const cardsKey = ['cards', id, { q }];
   const cards = useQuery({
     queryKey: cardsKey,
-    queryFn: () => api.boardCards(id, { q, user }),
+    queryFn: () => api.boardCards(id, q),
     placeholderData: keepPreviousData,
     // Not under a card held in the air: it would drop it.
     refetchInterval: dragged ? false : 10_000,
@@ -116,20 +114,20 @@ function BoardView({ id }: { id: string }) {
               </button>
             </>
           )}
-          {q.trim() && <Link to={searchLink(q)}>Search everywhere</Link>}
-          <div className="search board__search">
-            <Search size={14} className="search__icon" />
-            <input className="input" placeholder="Search in this board" maxLength={300} value={text} onChange={(e) => setText(e.target.value)} />
-          </div>
-          <select className="select select--inline" aria-label="Assignee" value={user} onChange={(e) => setUser(e.target.value)}>
-            <option value="">Anyone</option>
-            <option value="me">Assigned to me</option>
-            {people.data?.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          {q && <Link to={searchLink(q)}>Search everywhere</Link>}
+          <SearchBox className="board__search" q={q} onSearch={setQ} label="Search in this board" placeholder="Search in this board" />
+          <FilterSelect
+            q={q}
+            onChange={setQ}
+            field="assignee"
+            label="Assignee"
+            any="Anyone"
+            options={[
+              { value: 'me', label: 'Assigned to me' },
+              { value: 'none', label: 'Unassigned' },
+              ...(people.data ?? []).map((p) => ({ value: filterName('assignee', p.name), label: p.name })),
+            ]}
+          />
           <button className="btn btn--primary" onClick={() => navigate(newTask)}>
             <Plus size={14} /> New task
           </button>

@@ -481,9 +481,13 @@ describe('connectors', () => {
     const id = await connect();
     await ada('PATCH', `/connectors/${id}`, { name: 'Pay desk' });
     await settled(id);
+    const fromDesk = async () =>
+      (await ada('GET', `/search?q=${encodeURIComponent(`source:"pay desk" project:${slug}`)}`)).json.results.map((r: any) => r.task.key);
+    assert.deepEqual(await fromDesk(), [`${slug}-1`]);
     assert.equal((await ada('DELETE', `/connectors/${id}`)).status, 200);
     const t = await task(1);
     assert.deepEqual([t.source.connectorId, t.source.name, t.source.key], [null, 'Pay desk', 'PAY-1']);
+    assert.deepEqual(await fromDesk(), [`${slug}-1`]);
     assert.equal((await ada('PATCH', `/tasks/${slug}-1`, { title: 'Ours now' })).json.task.title, 'Ours now');
     assert.equal((await db.select().from(connectorSecrets).where(eq(connectorSecrets.connectorId, id))).length, 0);
     assert.equal((await db.select().from(taskSources).where(eq(taskSources.externalKey, 'PAY-1'))).length > 0, true);

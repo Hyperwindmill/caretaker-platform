@@ -30,6 +30,7 @@ import {
 } from './services/projects.js';
 import { createTask, getTask, listMessages, listTasks, parseStatuses, PRIORITIES, setTaskStatus, type TaskView } from './services/tasks.js';
 import { searchTasks, whyListed } from './services/search.js';
+import { filterValues } from './services/filters.js';
 import { countInbox, getInbox, markRead, setItemRead } from './services/inbox.js';
 import { listPeople } from './services/people.js';
 import { listMembers, MEMBER_ROLES, updateMember } from './services/members.js';
@@ -485,7 +486,7 @@ export function createApp(opts: AppOptions) {
 
   /** With a search, each task says where it was found, unless its title does. */
   const withFound = async (c: Context<Env>, list: TaskView[]) => {
-    const found = await whyListed(c.get('db'), list.map((t) => t.id), c.req.query('q'));
+    const found = await whyListed(c.get('db'), c.get('principal').workspaceId, list.map((t) => t.id), c.req.query('q'));
     return found.size ? list.map((t) => ({ ...t, found: found.get(t.id) ?? null })) : list;
   };
   api.get('/projects/:slug/tasks', async (c) => {
@@ -501,6 +502,10 @@ export function createApp(opts: AppOptions) {
 
   api.get('/tasks', async (c) =>
     c.json({ tasks: await withFound(c, await listTasks(c.get('db'), c.get('principal').workspaceId, taskQuery(c))) }),
+  );
+  // What the search box suggests after each filter.
+  api.get('/search/filters', async (c) =>
+    c.json({ filters: await filterValues(c.get('db'), c.get('principal').workspaceId) }),
   );
   // Everywhere the person sees, with the places where it was found.
   api.get('/search', async (c) =>
