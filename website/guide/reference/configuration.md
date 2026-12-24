@@ -17,7 +17,7 @@ The tracker reads its settings from the environment. With Docker Compose they go
 | `POSTGRES_PASSWORD` | The password of the bundled Postgres, set at its first start. |
 | `DATABASE_URL` | Postgres connection string. The compose file sets it for the bundled database. |
 
-Search needs the `unaccent` extension, which comes with Postgres and is created by the tracker. Its database user must own the database or be allowed to create extensions there.
+Search needs the `unaccent` extension, which comes with Postgres and is created by the tracker. Its database user must own the database or be allowed to create extensions there. The first start after an upgrade that adds search indexes what is already there: seconds for most, about two minutes in a test with 330,000 messages.
 
 ## Sign-in
 

@@ -74,7 +74,8 @@ pnpm workspace, Node 26, TypeScript, ESM.
   the task page's layout.
 - `website` — the public site and guide (VitePress), deployed to GitHub Pages
   by `.github/workflows/pages.yml` on every push to `main` that touches it. A
-  feature that changes what people see updates its page there too. Its
+  feature that changes what people see updates its page there: the README only
+  introduces, runs and develops the project. Its
   screenshots are the real portal on invented data
   (`pnpm -F website screenshots`, see `website/scripts/README.md`): never real
   names or machines. Changesets ignore it: a pull request that touches only

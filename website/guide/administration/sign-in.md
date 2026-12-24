@@ -35,4 +35,6 @@ With `ALLOWED_EMAILS` empty, anyone your provider lets in can enter the workspac
 
 A person is recognised by their **verified email**. If your provider gives them another id, or you change provider, they find their user, role and tasks again. An email the provider does not vouch for never opens an existing account.
 
+If you upgrade a tracker that already has users, have them sign in once before you change provider: that is when their email is recorded as verified.
+
 Some providers, Entra ID for one, do not say whether an email is verified. `OIDC_TRUST_EMAIL=true` takes their emails as verified: use it only where people cannot choose their own email.
