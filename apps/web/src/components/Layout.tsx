@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
-import { Bot, FolderKanban, Inbox, KeyRound, ListTodo, Lock, LogOut, Plug, Plus, Server, SquareKanban, User as UserIcon, Users } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { Bot, FolderKanban, Inbox, KeyRound, ListTodo, Lock, LogOut, Plug, Plus, Search, Server, SquareKanban, User as UserIcon, Users } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink } from 'react-router';
 import { api, type User } from '../api';
 import { initials, ROLE_LABELS } from '../format';
 import { BoardDialog } from './BoardDialog';
 import { NewProjectDialog } from './NewProjectDialog';
+import { SearchPalette } from './Search';
 
 async function signOut() {
   const { logoutUrl } = await api.logout().catch(() => ({ logoutUrl: null as string | null }));
@@ -20,6 +21,18 @@ export function Layout({ user, children }: { user: User; children: ReactNode }) 
   const waiting = useQuery({ queryKey: ['inbox', 'count'], queryFn: api.inboxCount, refetchInterval: 30_000 });
   const [creating, setCreating] = useState<'project' | 'board' | null>(null);
 
+  const [searching, setSearching] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearching((cur) => !cur);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   return (
     <div className="layout">
       <aside className="sidebar">
@@ -29,6 +42,12 @@ export function Layout({ user, children }: { user: User; children: ReactNode }) 
             <div className="sidebar__brand-name">Caretaker</div>
             <div className="sidebar__brand-sub">Platform</div>
           </div>
+        </div>
+
+        <div className="sidebar__section">
+          <button className="sidebar__search" onClick={() => setSearching(true)}>
+            <Search size={14} /> Search <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
+          </button>
         </div>
 
         <nav className="sidebar__section">
@@ -117,6 +136,7 @@ export function Layout({ user, children }: { user: User; children: ReactNode }) 
         </div>
       </aside>
       <main className="main">{children}</main>
+      {searching && <SearchPalette onClose={() => setSearching(false)} />}
       {creating === 'project' && <NewProjectDialog onClose={() => setCreating(null)} />}
       {creating === 'board' && <BoardDialog onClose={() => setCreating(null)} />}
     </div>

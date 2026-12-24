@@ -117,6 +117,12 @@ describe('MCP server', () => {
     const timeline = await call('task_messages', { key: 'web-1' });
     assert.ok(timeline.some((m: { content: string }) => m.content === 'Use the existing session table.'));
 
+    const { total, tasks: found } = await call('task_search', { query: 'sessions table' });
+    assert.equal(total, 1);
+    assert.equal(found[0].key, 'web-1');
+    assert.match(found[0].matches[0].text, /existing \*\*session\*\* \*\*table\*\*/);
+    assert.equal(found[0].matches[0].n, timeline.find((m: { content: string }) => m.content.startsWith('Use the')).n);
+
     const moved = await call('task_set_status', { key: 'web-1', status: 'reviewing' });
     assert.equal(moved.status, 'reviewing');
     await call('task_set_status', { key: 'web-1', status: 'draft' });

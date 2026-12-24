@@ -4,6 +4,7 @@ import { api, ApiError } from './api';
 import { Layout } from './components/Layout';
 import { LoginPage } from './pages/LoginPage';
 import { InboxPage } from './pages/InboxPage';
+import { SearchPage } from './pages/SearchPage';
 import { TasksPage } from './pages/TasksPage';
 import { TaskPage } from './pages/TaskPage';
 import { NewTaskPage } from './pages/NewTaskPage';
@@ -37,6 +38,7 @@ export function App() {
       <Routes>
         <Route path="/" element={<Navigate to="/inbox" replace />} />
         <Route path="/inbox" element={<InboxPage />} />
+        <Route path="/search" element={<SearchPage />} />
         <Route path="/tasks" element={<TasksPage />} />
         <Route path="/tasks/new" element={<NewTaskPage />} />
         <Route path="/tasks/:key" element={<TaskPage />} />

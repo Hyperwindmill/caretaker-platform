@@ -6,6 +6,8 @@ import { api, type Board, type BoardCards, type BoardColumn, type Milestone, typ
 import { moveTo, stuck, type Move } from '../board';
 import { AccessDialog } from '../components/AccessDialog';
 import { Avatar, PriorityLabel, Progress, SourceState, SourceTag, StatusBadge } from '../components/bits';
+import { MatchLine, useSettled } from '../components/Search';
+import { searchLink } from '../search';
 import { MilestoneChip } from '../components/Milestones';
 import { BoardDialog } from '../components/BoardDialog';
 import { STATUS_COLORS } from '../format';
@@ -22,7 +24,8 @@ export function BoardPage() {
 function BoardView({ id }: { id: string }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [q, setQ] = useState('');
+  const [text, setText] = useState('');
+  const q = useSettled(text);
   const [user, setUser] = useState('');
   const [dialog, setDialog] = useState<'edit' | 'share' | null>(null);
   const [dragged, setDragged] = useState<Task | null>(null);
@@ -113,9 +116,10 @@ function BoardView({ id }: { id: string }) {
               </button>
             </>
           )}
+          {q.trim() && <Link to={searchLink(q)}>Search everywhere</Link>}
           <div className="search board__search">
             <Search size={14} className="search__icon" />
-            <input className="input" placeholder="Search title or id" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className="input" placeholder="Search in this board" maxLength={300} value={text} onChange={(e) => setText(e.target.value)} />
           </div>
           <select className="select select--inline" aria-label="Assignee" value={user} onChange={(e) => setUser(e.target.value)}>
             <option value="">Anyone</option>
@@ -289,6 +293,7 @@ function Card(props: {
           <SourceState source={t.source} />
         </div>
       )}
+      {t.found && <MatchLine taskKey={t.key} match={t.found} />}
       {t.status === 'blocked' && t.blockedReason && <p className="task-card__reason">{t.blockedReason}</p>}
       {t.labels.length > 0 && (
         <div>

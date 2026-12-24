@@ -73,6 +73,8 @@ export interface Task {
   assigneeUserId: string | null;
   milestoneId: string | null;
   milestoneName: string | null;
+  /** In a searched list: where it was found, or null when its title says so. */
+  found?: SearchMatch | null;
   checklist: ChecklistItem[];
   branch: string | null;
   pullRequestUrl: string | null;
@@ -354,6 +356,26 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T;
 }
 
+/** A piece of text, highlighted or not. */
+export interface Segment {
+  text: string;
+  match: boolean;
+}
+
+/** A place of a task where a search was found. */
+export type SearchMatch = { text: Segment[] } & (
+  | { where: 'objective' | 'checklist' | 'notes' | 'blocked' }
+  | { where: 'message'; n: number; type: string; author: string | null }
+);
+
+export interface SearchResult {
+  task: Task;
+  title: Segment[];
+  matches: SearchMatch[];
+  /** Messages found, those not in `matches` too. */
+  messages: number;
+}
+
 export interface TaskQuery {
   status?: TaskStatus[];
   q?: string;
@@ -408,6 +430,17 @@ export const api = {
     request<{ milestone: Milestone }>('PATCH', `/milestones/${id}`, patch).then((r) => r.milestone),
   deleteMilestone: (id: string) => request<{ ok: true }>('DELETE', `/milestones/${id}`),
 
+  search: (params: { q: string; sort?: string; archived?: boolean; limit?: number; offset?: number }) =>
+    request<{ total: number; results: SearchResult[] }>(
+      'GET',
+      `/search?${new URLSearchParams({
+        q: params.q,
+        ...(params.sort ? { sort: params.sort } : {}),
+        ...(params.archived ? { archived: 'true' } : {}),
+        limit: String(params.limit ?? 30),
+        offset: String(params.offset ?? 0),
+      })}`,
+    ),
   tasks: (params: TaskQuery & { project?: string }) =>
     request<{ tasks: Task[] }>(
       'GET',

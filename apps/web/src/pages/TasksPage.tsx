@@ -6,7 +6,9 @@ import { api, type TaskStatus } from '../api';
 import { ExecutorBinding } from '../components/ExecutorBinding';
 import { MilestoneChip, MilestoneStrip, NewMilestoneButton } from '../components/Milestones';
 import { ProjectAccessButton } from '../components/ProjectAccess';
+import { MatchLine, useSettled } from '../components/Search';
 import { PriorityLabel, Progress, SourceState, SourceTag, StatusBadge } from '../components/bits';
+import { searchLink } from '../search';
 import { fullTime, relativeTime, STATUS_COLORS, STATUS_ORDER } from '../format';
 
 /** The task list: all tasks of the workspace, or one project's at /projects/:slug (?milestone=<id> for one milestone's). */
@@ -14,7 +16,8 @@ export function TasksPage() {
   const { slug } = useParams();
   const navigate = useNavigate();
   const [statuses, setStatuses] = useState<TaskStatus[]>([]);
-  const [q, setQ] = useState('');
+  const [text, setText] = useState('');
+  const q = useSettled(text);
   const [archived, setArchived] = useState(false);
   const [source, setSource] = useState('');
   const [params, setParams] = useSearchParams();
@@ -63,9 +66,10 @@ export function TasksPage() {
             <Search size={14} className="search__icon" />
             <input
               className="input"
-              placeholder="Search title or id"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search in this list"
+              maxLength={300}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
             />
           </div>
           <button className="btn btn--primary" onClick={() => navigate(newTask)}>
@@ -96,6 +100,7 @@ export function TasksPage() {
           </button>
         ))}
         <div className="filters__right">
+          {q.trim() && <Link to={searchLink(q)}>Search everywhere</Link>}
           {(sources.length > 0 || source) && (
             <select className="select select--inline" aria-label="Source" value={source} onChange={(e) => setSource(e.target.value)}>
               <option value="">Any source</option>
@@ -163,6 +168,7 @@ export function TasksPage() {
                         <SourceState source={t.source} />
                       </div>
                     )}
+                    {t.found && <MatchLine taskKey={t.key} match={t.found} />}
                   </td>
                   <td>
                     <StatusBadge status={t.status} />
