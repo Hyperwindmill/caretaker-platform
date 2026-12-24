@@ -541,8 +541,8 @@ export const api = {
   people: (where: { project?: string; task?: string } = {}) =>
     request<{ people: Person[] }>('GET', `/people?${new URLSearchParams(where)}`).then((r) => r.people),
 
-  /** People to pick from; with a group, who is in it already is marked. */
-  findPeople: (where: { q?: string; group?: string }) =>
+  /** People to pick from; with a group, who is in it already is marked; with a project or a task, only who sees it. */
+  findPeople: (where: { q?: string; group?: string; project?: string; task?: string }) =>
     request<{ people: PersonOption[] }>('GET', `/people/search?${params(where)}`).then((r) => r.people),
   members: (where: { q?: string; role?: string; status?: string; page?: number }) =>
     request<{ members: Member[]; total: number }>('GET', `/members?${params(where)}`),

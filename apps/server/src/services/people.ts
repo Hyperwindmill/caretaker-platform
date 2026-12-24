@@ -10,33 +10,35 @@ export interface Person {
 }
 
 /**
- * The people of a workspace, by name, without those deactivated. With a
- * project, only those who see it: who can be assigned its tasks and be
- * mentioned there. The conditions are those of the policy on `projects`
+ * A condition: the member sees the project. It is the policy on `projects`
  * (drizzle/0012), which answers for the current person only.
  */
-export async function listPeople(db: Db, workspaceId: string, projectId?: string): Promise<Person[]> {
-  const sees = projectId
-    ? sql`(
-        ${members.role} = 'admin'
-        or exists (select 1 from ${projects} where ${projects.id} = ${projectId} and ${projects.visibility} = 'workspace')
-        or exists (
-          select 1 from ${projectAccess}
-          where ${projectAccess.projectId} = ${projectId}
-            and (
-              ${projectAccess.userId} = ${members.userId}
-              or ${projectAccess.groupId} in (
-                select ${groupMembers.groupId} from ${groupMembers} where ${groupMembers.userId} = ${members.userId}
-              )
-            )
+const sees = (projectId: string) => sql`(
+  ${members.role} = 'admin'
+  or exists (select 1 from ${projects} where ${projects.id} = ${projectId} and ${projects.visibility} = 'workspace')
+  or exists (
+    select 1 from ${projectAccess}
+    where ${projectAccess.projectId} = ${projectId}
+      and (
+        ${projectAccess.userId} = ${members.userId}
+        or ${projectAccess.groupId} in (
+          select ${groupMembers.groupId} from ${groupMembers} where ${groupMembers.userId} = ${members.userId}
         )
-      )`
-    : undefined;
+      )
+  )
+)`;
+
+/**
+ * The people of a workspace, by name, without those deactivated. With a
+ * project, only those who see it: who can be assigned its tasks and be
+ * mentioned there.
+ */
+export async function listPeople(db: Db, workspaceId: string, projectId?: string): Promise<Person[]> {
   return db
     .select({ id: users.id, name: users.name })
     .from(members)
     .innerJoin(users, eq(users.id, members.userId))
-    .where(and(eq(members.workspaceId, workspaceId), isNull(members.deactivatedAt), sees))
+    .where(and(eq(members.workspaceId, workspaceId), isNull(members.deactivatedAt), projectId ? sees(projectId) : undefined))
     .orderBy(asc(users.name), asc(users.id));
 }
 
@@ -63,8 +65,12 @@ export interface PersonOption extends Person {
 
 const OPTIONS = 20;
 
-/** The first active people that a search finds. With a group, those already in it come last. */
-export async function findPeople(db: Db, principal: Principal, q?: string, groupId?: string): Promise<PersonOption[]> {
+/** The first active people that a search finds. With a group, those already in it come last; with a project, only who sees it. */
+export async function findPeople(
+  db: Db,
+  principal: Principal,
+  { q, groupId, projectId }: { q?: string; groupId?: string; projectId?: string } = {},
+): Promise<PersonOption[]> {
   const inGroup = groupId
     ? sql<boolean>`exists (select 1 from ${groupMembers} where ${groupMembers.groupId} = ${groupId} and ${groupMembers.userId} = ${members.userId})`
     : sql<boolean>`false`;
@@ -77,7 +83,14 @@ export async function findPeople(db: Db, principal: Principal, q?: string, group
     .select({ id: users.id, name: users.name, email: users.email, groups: inGroups, inGroup })
     .from(members)
     .innerJoin(users, eq(users.id, members.userId))
-    .where(and(eq(members.workspaceId, principal.workspaceId), isNull(members.deactivatedAt), personHas(principal, q)))
+    .where(
+      and(
+        eq(members.workspaceId, principal.workspaceId),
+        isNull(members.deactivatedAt),
+        projectId ? sees(projectId) : undefined,
+        personHas(principal, q),
+      ),
+    )
     .orderBy(...(groupId ? [inGroup] : []), sql`lower(${users.name})`, asc(users.id))
     .limit(OPTIONS);
   return rows.map((r) => ({ ...r, email: principal.role === 'admin' ? r.email : null }));

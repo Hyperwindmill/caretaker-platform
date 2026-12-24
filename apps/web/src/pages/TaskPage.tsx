@@ -6,6 +6,7 @@ import { api, type ChecklistItem, type Priority, type Quote, type Task, type Tas
 import { Markdown, QuoteBlock, SourceState, SourceTag, StatusBadge } from '../components/bits';
 import { Composer } from '../components/Composer';
 import { MilestoneField } from '../components/Milestones';
+import { AssigneeField } from '../components/PersonMenu';
 import { TaskLinks } from '../components/TaskLinks';
 import { TaskTextFields } from '../components/TaskTextFields';
 import { lineDiff } from '../diff';
@@ -328,23 +329,13 @@ export function TaskPage() {
 
               <span className="props__key">Assignee</span>
               <span className="props__value">
-                <select
-                  className="select select--inline"
-                  aria-label="Assignee"
-                  value={t.assigneeUserId ?? ''}
-                  onChange={(e) => update.mutate({ assigneeUserId: e.target.value || null })}
-                >
-                  <option value="">Unassigned</option>
-                  {/* Assigned before losing the project, or deactivated since. */}
-                  {t.assigneeUserId && people.data && !people.data.some((p) => p.id === t.assigneeUserId) && (
-                    <option value={t.assigneeUserId}>{t.assigneeUserName} (no access)</option>
-                  )}
-                  {people.data?.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                <AssigneeField
+                  where={{ task: key }}
+                  value={t.assigneeUserId ? { id: t.assigneeUserId, name: t.assigneeUserName ?? '' } : null}
+                  // Assigned before losing the project, or deactivated since.
+                  note={people.data && !people.data.some((p) => p.id === t.assigneeUserId) ? '(no access)' : undefined}
+                  onChange={(p) => update.mutate({ assigneeUserId: p?.id ?? null })}
+                />
               </span>
 
               <span className="props__key">Agent</span>

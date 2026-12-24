@@ -1696,6 +1696,21 @@ a.card:hover {
   min-width: 0;
 }
 
+.table .people__name {
+  min-width: 230px;
+}
+
+.users__seen {
+  width: 120px;
+}
+
+/* Name, groups and what can be done come before it. */
+@media (max-width: 1080px) {
+  .users__seen {
+    display: none;
+  }
+}
+
 .people__who {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -1751,6 +1766,68 @@ a.card:hover {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.person-menu {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+}
+
+.props__value .person-menu {
+  display: block;
+}
+
+.person-menu__button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  cursor: pointer;
+}
+
+.person-menu__button .avatar {
+  width: 18px;
+  height: 18px;
+  font-size: 8px;
+}
+
+.person-menu__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.person-menu__pop .picker__name .faint {
+  display: block;
+  font-size: 12px;
+}
+
+.person-menu__pop {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  right: 0;
+  width: 270px;
+  padding: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 12px 32px oklch(0 0 0 / 0.45);
+}
+
+/* The properties are a column of the page there, not a strip at its right. */
+@media (max-width: 900px) {
+  .props__value .person-menu__pop {
+    right: auto;
+    left: 0;
+  }
+}
+
+.avatar--none {
+  background: none;
+  border: 1px dashed var(--border-strong);
 }
 
 .picker .search {
