@@ -36,8 +36,8 @@ export interface TaskFilter {
   status?: TaskStatus[];
   assigneeAgentId?: string;
   assigneeUserId?: string;
-  /** Only the tasks this connector brought in. */
-  connectorId?: string;
+  /** Only the tasks this connector brought in, or with `none` only those that came from nowhere else. */
+  source?: string;
   includeArchived?: boolean;
   q?: string;
   limit?: number;
@@ -151,7 +151,7 @@ export async function listTasks(db: Db, workspaceId: string, filter: TaskFilter 
   if (filter.status?.length) conds.push(inArray(tasks.status, filter.status));
   if (filter.assigneeAgentId) conds.push(eq(tasks.assigneeAgentId, filter.assigneeAgentId));
   if (filter.assigneeUserId) conds.push(eq(tasks.assigneeUserId, filter.assigneeUserId));
-  if (filter.connectorId) conds.push(eq(taskSources.connectorId, filter.connectorId));
+  if (filter.source) conds.push(filter.source === 'none' ? isNull(taskSources.taskId) : eq(taskSources.connectorId, filter.source));
   if (!filter.includeArchived) conds.push(eq(tasks.archived, false));
   if (filter.q?.trim()) {
     const like = `%${filter.q.trim().replace(/[%_\\]/g, (m) => `\\${m}`)}%`;

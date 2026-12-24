@@ -20,6 +20,8 @@ export function Composer(props: {
   onSent?: (resumed: boolean) => void;
   /** Offers to resume the task on its executor right after the comment. */
   resume?: boolean;
+  /** Said next to the button, instead of the keys that send. */
+  hint?: string;
 }) {
   const { taskKey, quote } = props;
   const qc = useQueryClient();
@@ -81,7 +83,7 @@ export function Composer(props: {
       />
       <div className="composer__actions">
         <span className="faint" style={{ marginRight: 'auto', fontSize: 11 }}>
-          Ctrl+Enter to send
+          {props.hint ?? 'Ctrl+Enter to send'}
         </span>
         {props.onCancel && (
           <button type="button" className="btn btn--ghost" onClick={props.onCancel}>

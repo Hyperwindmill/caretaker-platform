@@ -217,6 +217,7 @@ describe('connectors', () => {
 
     const list = async (q: string) => (await ada('GET', `/tasks?${q}`)).json.tasks.map((x: any) => x.key).sort();
     assert.deepEqual(await list(`source=${id}`), [`${slug}-1`, `${slug}-2`]);
+    assert.ok(!(await list('source=none')).includes(`${slug}-1`));
     assert.deepEqual(await list('q=pay-2'), [`${slug}-2`]);
     assert.equal((await view(id)).tasks, 2);
   });

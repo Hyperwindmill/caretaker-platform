@@ -1,4 +1,7 @@
-import type { Priority, TaskStatus, User } from './api';
+import type { ConnectorType, Priority, TaskStatus, User } from './api';
+
+/** What people call the trackers a connector can read. */
+export const TRACKERS: Record<ConnectorType, string> = { youtrack: 'YouTrack' };
 
 /** Status colours, the same as caretaker's task views. */
 export const STATUS_COLORS: Record<TaskStatus, string> = {

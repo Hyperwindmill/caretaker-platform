@@ -71,8 +71,66 @@ export interface Task {
   assigneeAgentName: string | null;
   assigneeUserName: string | null;
   reporterName: string | null;
+  /** Set on an external task: a connector brought it in. */
+  source: TaskSource | null;
+  /** External tasks only: ours, sent to the agent after the objective. */
+  agentNotes: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export type ConnectorType = 'youtrack';
+
+export interface TaskSource {
+  /** Null once the connector was removed: then the task is ours to edit. */
+  connectorId: string | null;
+  type: ConnectorType;
+  name: string;
+  key: string;
+  url: string;
+  /** Its state there, for information. */
+  state: string;
+  reporter: string | null;
+  closedAt: string | null;
+  /** Since when it is not found there. */
+  missingAt: string | null;
+  checkedAt: string;
+  /** What the executor still has, when title or text changed since it was sent. */
+  outdated: { title: string; objective: string } | null;
+}
+
+/** What everyone sees of a connector. */
+export interface ConnectorRef {
+  id: string;
+  type: ConnectorType;
+  name: string;
+  projectSlug: string;
+  projectName: string;
+}
+
+/** What administrators see. The token never comes back. */
+export interface Connector extends ConnectorRef {
+  baseUrl: string;
+  query: string;
+  tasks: number;
+  syncedAt: string | null;
+  syncing: boolean;
+  lastError: string | null;
+}
+
+export interface ConnectorInput {
+  type: ConnectorType;
+  name: string;
+  projectSlug: string;
+  baseUrl: string;
+  query: string;
+  token: string;
+}
+
+export interface SearchPreview {
+  /** Null when the other side did not finish counting. */
+  count: number | null;
+  sample: { key: string; title: string }[];
 }
 
 /** How a task stands to a linked one; `required_by` is `depends_on` seen from the other side. */
@@ -91,7 +149,7 @@ export interface TaskMessage {
   n: number;
   // Protocol message types (@hyperwindmill/caretaker-protocol) plus the board's 'handoff'.
   type: 'chat' | 'heartbeat' | 'heartbeat_live' | 'system' | 'block' | 'tool_call' | 'yield' | 'review' | 'plan' | 'cycle' | 'handoff';
-  authorKind: 'user' | 'agent' | 'executor' | 'system';
+  authorKind: 'user' | 'agent' | 'executor' | 'system' | 'external';
   authorLabel: string | null;
   content: string;
   /** `mentions`: the people called with @, and how the text calls them. */
@@ -166,7 +224,7 @@ export interface BlockedTask {
 
 export interface InboxItem {
   id: string;
-  kind: 'quote' | 'mention' | 'assigned' | 'comment' | 'done' | 'problem';
+  kind: 'quote' | 'mention' | 'assigned' | 'comment' | 'done' | 'problem' | 'reopened';
   read: boolean;
   createdAt: string;
   task: { key: string; title: string; status: TaskStatus };
@@ -237,6 +295,8 @@ export interface TaskQuery {
   q?: string;
   archived?: boolean;
   agent?: string;
+  /** A connector's id, or `none` for tasks created here. */
+  source?: string;
 }
 
 function query(params: TaskQuery): string {
@@ -245,6 +305,7 @@ function query(params: TaskQuery): string {
   if (params.q?.trim()) s.set('q', params.q.trim());
   if (params.archived) s.set('archived', 'true');
   if (params.agent) s.set('agent', params.agent);
+  if (params.source) s.set('source', params.source);
   const str = s.toString();
   return str ? `?${str}` : '';
 }
@@ -287,11 +348,13 @@ export const api = {
       assigneeUserId?: string | null;
     },
   ) => request<{ task: Task }>('POST', `/projects/${project}/tasks`, input).then((r) => r.task),
-  updateTask: (key: string, patch: Partial<Pick<Task, 'title' | 'objective' | 'priority' | 'labels' | 'assigneeAgentId' | 'assigneeUserId' | 'archived'>>) =>
+  updateTask: (key: string, patch: Partial<Pick<Task, 'title' | 'objective' | 'priority' | 'labels' | 'assigneeAgentId' | 'assigneeUserId' | 'archived' | 'agentNotes'>>) =>
     request<{ task: Task }>('PATCH', `/tasks/${key}`, patch).then((r) => r.task),
   /** Without an executor, a task not sent yet goes to its project's default. */
   activate: (key: string, executorId?: string) =>
     request<{ task: Task }>('POST', `/tasks/${key}/activate`, executorId ? { executorId } : {}).then((r) => r.task),
+  /** Sends the executor the title and text that changed in the other tracker. */
+  sendText: (key: string) => request<{ task: Task }>('POST', `/tasks/${key}/send-text`).then((r) => r.task),
   pause: (key: string) => request<{ task: Task }>('POST', `/tasks/${key}/pause`).then((r) => r.task),
   /** Only for a task that is not on an executor: there the executor owns the status. */
   setStatus: (key: string, status: TaskStatus) =>
@@ -341,6 +404,19 @@ export const api = {
     request<{ group: Group }>('PUT', `/groups/${id}/members/${userId}`).then((r) => r.group),
   removeFromGroup: (id: string, userId: string) =>
     request<{ group: Group }>('DELETE', `/groups/${id}/members/${userId}`).then((r) => r.group),
+
+  /** Administrators get whole connectors, the others what ConnectorRef says. */
+  connectors: () => request<{ enabled: boolean; connectors: (ConnectorRef & Partial<Connector>)[] }>('GET', '/connectors'),
+  connector: (id: string) => request<{ connector: Connector }>('GET', `/connectors/${id}`).then((r) => r.connector),
+  createConnector: (input: ConnectorInput) =>
+    request<{ connector: Connector }>('POST', '/connectors', input).then((r) => r.connector),
+  updateConnector: (id: string, patch: Partial<Omit<ConnectorInput, 'type' | 'projectSlug'>>) =>
+    request<{ connector: Connector }>('PATCH', `/connectors/${id}`, patch).then((r) => r.connector),
+  deleteConnector: (id: string) => request<{ ok: true }>('DELETE', `/connectors/${id}`),
+  syncConnector: (id: string) => request<{ ok: true }>('POST', `/connectors/${id}/sync`),
+  /** Without a token it uses the saved connector's. */
+  previewConnector: (input: Pick<ConnectorInput, 'type' | 'baseUrl' | 'query'> & { token?: string; connectorId?: string }) =>
+    request<{ preview: SearchPreview }>('POST', '/connectors/preview', input).then((r) => r.preview),
 
   agents: () => request<{ agents: Agent[] }>('GET', '/agents').then((r) => r.agents),
   executors: () => request<{ executors: Executor[] }>('GET', '/executors').then((r) => r.executors),

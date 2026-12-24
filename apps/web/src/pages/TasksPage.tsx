@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { api, type TaskStatus } from '../api';
 import { ExecutorBinding } from '../components/ExecutorBinding';
 import { ProjectAccessButton } from '../components/ProjectAccess';
-import { PriorityLabel, Progress, StatusBadge } from '../components/bits';
+import { PriorityLabel, Progress, SourceState, SourceTag, StatusBadge } from '../components/bits';
 import { fullTime, relativeTime, STATUS_COLORS, STATUS_ORDER } from '../format';
 
 /** The task list: all tasks of the workspace, or one project's at /projects/:slug. */
@@ -15,6 +15,7 @@ export function TasksPage() {
   const [statuses, setStatuses] = useState<TaskStatus[]>([]);
   const [q, setQ] = useState('');
   const [archived, setArchived] = useState(false);
+  const [source, setSource] = useState('');
 
   const project = useQuery({
     queryKey: ['project', slug],
@@ -22,10 +23,13 @@ export function TasksPage() {
     enabled: !!slug,
   });
   const tasks = useQuery({
-    queryKey: ['tasks', { slug, statuses, q, archived }],
-    queryFn: () => api.tasks({ project: slug, status: statuses, q, archived }),
+    queryKey: ['tasks', { slug, statuses, q, archived, source }],
+    queryFn: () => api.tasks({ project: slug, status: statuses, q, archived, source: source || undefined }),
     placeholderData: keepPreviousData,
   });
+
+  const connectors = useQuery({ queryKey: ['connectors'], queryFn: api.connectors });
+  const sources = connectors.data?.connectors.filter((c) => !slug || c.projectSlug === slug) ?? [];
 
   const toggle = (s: TaskStatus) =>
     setStatuses((cur) => (cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s]));
@@ -76,6 +80,17 @@ export function TasksPage() {
           </button>
         ))}
         <div className="filters__right">
+          {(sources.length > 0 || source) && (
+            <select className="select select--inline" aria-label="Source" value={source} onChange={(e) => setSource(e.target.value)}>
+              <option value="">Any source</option>
+              <option value="none">Created here</option>
+              {sources.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          )}
           <label className="checkbox-label">
             <input type="checkbox" checked={archived} onChange={(e) => setArchived(e.target.checked)} />
             Show archived
@@ -89,7 +104,7 @@ export function TasksPage() {
         ) : tasks.data?.length === 0 ? (
           <div className="empty">
             <div className="empty__title">No tasks here yet</div>
-            {statuses.length || q ? 'Nothing matches these filters.' : 'Create the first one with New task.'}
+            {statuses.length || q || source ? 'Nothing matches these filters.' : 'Create the first one with New task.'}
           </div>
         ) : (
           <table className="table">
@@ -124,6 +139,12 @@ export function TasksPage() {
                         {l}
                       </span>
                     ))}
+                    {t.source && (
+                      <div className="table__source">
+                        <SourceTag type={t.source.type} name={t.source.name} />
+                        <SourceState source={t.source} />
+                      </div>
+                    )}
                   </td>
                   <td>
                     <StatusBadge status={t.status} />

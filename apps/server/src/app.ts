@@ -391,7 +391,7 @@ export function createApp(opts: AppOptions) {
     assigneeAgentId: c.req.query('agent') || undefined,
     assigneeUserId: c.req.query('user') === 'me' ? c.get('principal').userId : c.req.query('user') || undefined,
     includeArchived: c.req.query('archived') === 'true',
-    connectorId: c.req.query('source') ? uuidParam(c.req.query('source')!) : undefined,
+    source: c.req.query('source') === 'none' ? 'none' : c.req.query('source') ? uuidParam(c.req.query('source')!) : undefined,
     q: c.req.query('q'),
   });
 
