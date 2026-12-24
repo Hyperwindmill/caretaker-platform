@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { Bot, FolderKanban, Inbox, KeyRound, ListTodo, Lock, LogOut, Plus, Server, User as UserIcon, Users } from 'lucide-react';
+import { Bot, FolderKanban, Inbox, KeyRound, ListTodo, Lock, LogOut, Plus, Server, SquareKanban, User as UserIcon, Users } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { NavLink } from 'react-router';
 import { api, type User } from '../api';
 import { initials, ROLE_LABELS } from '../format';
+import { BoardDialog } from './BoardDialog';
 import { NewProjectDialog } from './NewProjectDialog';
 
 async function signOut() {
@@ -13,8 +14,11 @@ async function signOut() {
 
 export function Layout({ user, children }: { user: User; children: ReactNode }) {
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
+  const boards = useQuery({ queryKey: ['boards'], queryFn: api.boards });
+  // An administrator sees every board: here, only those meant for them.
+  const ownBoards = boards.data?.filter((b) => b.shared) ?? [];
   const waiting = useQuery({ queryKey: ['inbox', 'count'], queryFn: api.inboxCount, refetchInterval: 30_000 });
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<'project' | 'board' | null>(null);
 
   return (
     <div className="layout">
@@ -35,15 +39,34 @@ export function Layout({ user, children }: { user: User; children: ReactNode }) 
           <NavLink to="/tasks" end className="nav-link">
             <ListTodo size={16} /> All tasks
           </NavLink>
+          <NavLink to="/boards" end className="nav-link">
+            <SquareKanban size={16} /> Boards
+          </NavLink>
           <NavLink to="/projects" end className="nav-link">
             <FolderKanban size={16} /> Projects
           </NavLink>
         </nav>
 
+        {ownBoards.length > 0 && (
+          <div className="sidebar__section">
+            <div className="sidebar__label">
+              <span className="section-label">Boards</span>
+              <button className="btn btn--ghost btn--icon" title="New board" onClick={() => setCreating('board')}>
+                <Plus size={14} />
+              </button>
+            </div>
+            {ownBoards.map((b) => (
+              <NavLink key={b.id} to={`/boards/${b.id}`} className="nav-link">
+                <span className="nav-link__dot" /> {b.name}
+              </NavLink>
+            ))}
+          </div>
+        )}
+
         <div className="sidebar__section">
           <div className="sidebar__label">
             <span className="section-label">Projects</span>
-            <button className="btn btn--ghost btn--icon" title="New project" onClick={() => setCreating(true)}>
+            <button className="btn btn--ghost btn--icon" title="New project" onClick={() => setCreating('project')}>
               <Plus size={14} />
             </button>
           </div>
@@ -91,7 +114,8 @@ export function Layout({ user, children }: { user: User; children: ReactNode }) 
         </div>
       </aside>
       <main className="main">{children}</main>
-      {creating && <NewProjectDialog onClose={() => setCreating(false)} />}
+      {creating === 'project' && <NewProjectDialog onClose={() => setCreating(null)} />}
+      {creating === 'board' && <BoardDialog onClose={() => setCreating(null)} />}
     </div>
   );
 }

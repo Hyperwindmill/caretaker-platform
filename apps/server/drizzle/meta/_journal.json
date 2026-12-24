@@ -113,6 +113,20 @@
       "when": 1798077308118,
       "tag": "0015_milestones_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798094483180,
+      "tag": "0016_boards",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798094483725,
+      "tag": "0017_boards_rls",
+      "breakpoints": true
     }
   ]
 }

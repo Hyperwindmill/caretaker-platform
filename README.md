@@ -83,6 +83,17 @@ email the provider does not vouch for never opens an existing account. When
 upgrading a tracker that already has users, have them sign in once before you
 change provider: that is when their email is recorded as verified.
 
+## Boards
+
+A **board** shows tasks in columns by status, from all projects or some of them,
+optionally only with certain labels. You choose the columns and which statuses
+each one groups. A new board is yours alone; share it with people, groups or
+the whole workspace, as viewers or as editors. Sharing a board opens no private
+project: each person finds only the tasks they see anyway.
+
+Drag a card to change its status. A task that was sent to an executor takes its
+status from there: its card can only ask the executor to pause it or resume it.
+
 ## Milestones
 
 A project can have **milestones**, each with a due date, and a task can belong to

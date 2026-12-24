@@ -29,6 +29,7 @@ import { linkTasks, listTaskLinks, TASK_RELATIONS, unlinkTasks } from '../servic
 import { createMilestone, deleteMilestone, findMilestone, listMilestones, updateMilestone } from '../services/milestones.js';
 import { commentOnTask, editTask } from '../services/task_actions.js';
 import { createTask, getTask, listMessages, listTasks, PRIORITIES, setTaskStatus, type TaskView } from '../services/tasks.js';
+import { createBoard, getBoard, getBoardCards, listBoards, updateBoard } from '../services/boards.js';
 import { getInbox, markRead } from '../services/inbox.js';
 import { getPerson, listPeople } from '../services/people.js';
 import { principalForToken } from '../services/tokens.js';
@@ -48,7 +49,8 @@ A task that is not on an executor (work done by people) has its status and check
 Tasks can be linked with task_link: depends_on (seen from the other task as required_by) or relates_to. Links are information for people and agents: a dependency does not hold a task back, nor start it when it is done.
 A project can have milestones, each with a due date; a task belongs to one of its project's at most, and a milestone's progress is how many of its tasks are done.
 A task has an assignee, the person who follows it, and an agent, which does the work on the executor. Comments call people with @name and can quote a message by its n: they find it in their inbox. inbox_list is the inbox of the person this token belongs to; to reach that person, mention them by name.
-You see what the person this token belongs to sees: a private project exists only for the people and groups given access to it. Who sees a project, people and groups are managed in the web interface only.
+A board is a kanban view of tasks: its columns group statuses, and it shows each person only the tasks they see anyway. To move a card, change the task (task_set_status, task_activate, task_pause).
+You see what the person this token belongs to sees: a private project exists only for the people and groups given access to it. Who sees a project or a board, people and groups are managed in the web interface only.
 The tracker itself runs nothing. Agents, projects and their executors are configured here.`;
 
 /** What a model needs of a task, without the tracker's bookkeeping. */
@@ -467,6 +469,59 @@ function buildServer(db: Db, actor: Actor): McpServer {
     'Pause a task on its executor.',
     { key: z.string() },
     async (a, ctx) => taskOut(await pauseTask(ctx.db, ctx.actor, a.key)),
+  );
+
+  // --- Boards ---------------------------------------------------------------
+
+  const boardUuid = z.string().uuid().describe('Board id (from board_list)');
+  const boardShape = {
+    columns: z
+      .array(z.object({ name: z.string(), statuses: z.array(z.enum(TASK_STATUS_VALUES)).min(1) }))
+      .optional()
+      .describe('Left to right. A status is in one column at most; tasks in a status left out are not shown. A card dropped in a column takes its first status'),
+    projects: z.array(z.string()).nullable().optional().describe('Project slugs, or null for every project'),
+    labels: z.array(z.string()).optional().describe('Only tasks with at least one of these labels; empty for all'),
+  };
+  tool('board_list', 'List the kanban boards you see.', {}, async (_a, ctx) => listBoards(ctx.db, ctx.actor.principal), read);
+  tool(
+    'board_get',
+    'One board with its tasks by column (total counts them all).',
+    {
+      board: boardUuid,
+      assignee: z.string().optional().describe('Only the tasks of this person: id or name, or "me"'),
+      query: z.string().optional().describe('Text in the title, or a task key'),
+      limit: z.number().int().min(1).max(100).optional().describe('Tasks per column; default 20'),
+    },
+    async (a, ctx) => {
+      const assigneeUserId = (await personId(ctx, a.assignee)) ?? undefined;
+      const cards = await getBoardCards(ctx.db, ctx.actor.principal, a.board, { q: a.query, assigneeUserId }, a.limit ?? 20);
+      const columns = cards.columns.map((c) => ({
+        ...c,
+        tasks: c.tasks.map((t) => ({
+          key: t.key,
+          title: t.title,
+          status: t.status,
+          priority: t.priority,
+          assignee: t.assigneeUserName,
+          agent: t.assigneeAgentName,
+          executor: t.executorName,
+        })),
+      }));
+      return { ...(await getBoard(ctx.db, ctx.actor.principal, a.board)), columns, elsewhere: cards.elsewhere };
+    },
+    read,
+  );
+  tool(
+    'board_create',
+    'Create a kanban board. Only you see it until you share it, in the web interface. Without columns it gets To do, In progress, Review, Waiting and Done.',
+    { name: z.string(), ...boardShape },
+    async (a, ctx) => createBoard(ctx.db, ctx.actor, a),
+  );
+  tool(
+    'board_update',
+    'Change a board you edit. Only the fields given change; columns, projects and labels are replaced whole.',
+    { board: boardUuid, name: z.string().optional(), ...boardShape },
+    async ({ board, ...patch }, ctx) => updateBoard(ctx.db, ctx.actor, board, patch),
   );
 
   // --- People and inbox -----------------------------------------------------

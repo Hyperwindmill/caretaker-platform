@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, arrayOverlaps, asc, count, desc, eq, gt, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Db, Tx } from '../db/client.js';
 import { agents, executors, milestones, projects, taskMessages, tasks, users } from '../db/schema.js';
@@ -41,7 +41,15 @@ export interface TaskFilter {
   milestoneId?: string;
   includeArchived?: boolean;
   q?: string;
+  /** Tasks of these projects only. */
+  projectIds?: string[];
+  /** Tasks with at least one of these labels. */
+  labels?: string[];
+  /** Leaves out the tasks of archived projects. */
+  liveProjects?: boolean;
   limit?: number;
+  /** Latest activity first (default), or the most urgent first and then the oldest. */
+  order?: 'activity' | 'priority';
 }
 
 /** A task with the names the list and detail views show next to it. */
@@ -113,7 +121,7 @@ async function checkReferences(db: Db, workspaceId: string, projectId: string, i
   }
 }
 
-export async function listTasks(db: Db, workspaceId: string, filter: TaskFilter = {}): Promise<TaskView[]> {
+function taskConditions(workspaceId: string, filter: TaskFilter): SQL | undefined {
   const conds: SQL[] = [eq(tasks.workspaceId, workspaceId)];
   if (filter.projectSlug) conds.push(eq(projects.slug, filter.projectSlug));
   if (filter.status?.length) conds.push(inArray(tasks.status, filter.status));
@@ -125,6 +133,24 @@ export async function listTasks(db: Db, workspaceId: string, filter: TaskFilter 
     const like = `%${filter.q.trim().replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
     conds.push(or(ilike(tasks.title, like), ilike(tasks.key, like))!);
   }
+  if (filter.projectIds) conds.push(inArray(tasks.projectId, filter.projectIds));
+  if (filter.labels?.length) conds.push(arrayOverlaps(tasks.labels, filter.labels));
+  if (filter.liveProjects) conds.push(eq(projects.archived, false));
+  return and(...conds);
+}
+
+/** How many tasks match, by status, whatever the filter's limit. */
+export async function countTasks(db: Db, workspaceId: string, filter: TaskFilter = {}): Promise<Map<TaskStatus, number>> {
+  const rows = await db
+    .select({ status: tasks.status, n: count() })
+    .from(tasks)
+    .innerJoin(projects, eq(projects.id, tasks.projectId))
+    .where(taskConditions(workspaceId, filter))
+    .groupBy(tasks.status);
+  return new Map(rows.map((r) => [r.status, r.n]));
+}
+
+export async function listTasks(db: Db, workspaceId: string, filter: TaskFilter = {}): Promise<TaskView[]> {
   const rows = await db
     .select(taskViewColumns)
     .from(tasks)
@@ -134,8 +160,8 @@ export async function listTasks(db: Db, workspaceId: string, filter: TaskFilter 
     .leftJoin(reporters, eq(reporters.id, tasks.reporterUserId))
     .leftJoin(executors, eq(executors.id, tasks.executorId))
     .leftJoin(milestones, eq(milestones.id, tasks.milestoneId))
-    .where(and(...conds))
-    .orderBy(desc(tasks.updatedAt))
+    .where(taskConditions(workspaceId, filter))
+    .orderBy(...(filter.order === 'priority' ? [desc(tasks.priority), asc(tasks.createdAt)] : [desc(tasks.updatedAt)]))
     .limit(Math.min(filter.limit ?? 500, 500));
   return rows.map(toView);
 }

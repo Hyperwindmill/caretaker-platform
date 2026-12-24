@@ -34,6 +34,18 @@ import { listPeople } from './services/people.js';
 import { listMembers, MEMBER_ROLES, updateMember } from './services/members.js';
 import { addToGroup, createGroup, deleteGroup, listGroups, removeFromGroup, updateGroup } from './services/groups.js';
 import { getProjectAccess, grantAccess, revokeAccess, setProjectVisibility, type AccessKind } from './services/access.js';
+import {
+  createBoard,
+  deleteBoard,
+  getBoard,
+  getBoardAccess,
+  getBoardCards,
+  listBoards,
+  setBoardVisibility,
+  shareBoard,
+  unshareBoard,
+  updateBoard,
+} from './services/boards.js';
 import { createMilestone, deleteMilestone, listMilestones, updateMilestone } from './services/milestones.js';
 import { commentOnTask, editTask } from './services/task_actions.js';
 import { setTaskChecklist } from './services/checklist.js';
@@ -93,6 +105,15 @@ const taskCreate = z.object({
   assigneeUserId: z.string().uuid().nullish(),
   milestoneId: z.string().uuid().nullish(),
 });
+const boardColumn = z.object({ name: z.string(), statuses: z.array(z.enum(TASK_STATUS_VALUES)) });
+const boardCreate = z.object({
+  name: z.string(),
+  columns: z.array(boardColumn).optional(),
+  projects: z.array(z.string()).nullish(),
+  labels: z.array(z.string()).optional(),
+  visibility: z.enum(['workspace', 'private']).optional(),
+});
+const boardPatch = boardCreate.omit({ visibility: true }).partial();
 const taskPatch = taskCreate.partial().extend({ archived: z.boolean().optional() });
 
 const milestoneCreate = z.object({ name: z.string(), dueDate: z.iso.date(), description: z.string().nullish() });
@@ -308,6 +329,41 @@ export function createApp(opts: AppOptions) {
   api.delete('/projects/:slug/access/:kind/:id', async (c) => {
     const id = uuidParam(c.req.param('id'));
     return c.json({ access: await revokeAccess(c.get('db'), actor(c), c.req.param('slug'), accessKind(c), id) });
+  });
+
+  // Kanban boards: views of the tasks by status, shared like projects but on their own.
+  const boardId = (c: Context<Env>) => uuidParam(c.req.param('id') ?? '');
+  api.get('/boards', async (c) => c.json({ boards: await listBoards(c.get('db'), c.get('principal')) }));
+  api.post('/boards', async (c) =>
+    c.json({ board: await createBoard(c.get('db'), actor(c), await body(c, boardCreate)) }, 201),
+  );
+  api.get('/boards/:id', async (c) => c.json({ board: await getBoard(c.get('db'), c.get('principal'), boardId(c)) }));
+  api.patch('/boards/:id', async (c) =>
+    c.json({ board: await updateBoard(c.get('db'), actor(c), boardId(c), await body(c, boardPatch)) }),
+  );
+  api.delete('/boards/:id', async (c) => {
+    await deleteBoard(c.get('db'), actor(c), boardId(c));
+    return c.json({ ok: true });
+  });
+  api.get('/boards/:id/cards', async (c) => {
+    const { q, assigneeUserId } = taskQuery(c);
+    return c.json(await getBoardCards(c.get('db'), c.get('principal'), boardId(c), { q, assigneeUserId }));
+  });
+  api.get('/boards/:id/access', async (c) =>
+    c.json({ access: await getBoardAccess(c.get('db'), c.get('principal'), boardId(c)) }),
+  );
+  api.put('/boards/:id/visibility', async (c) => {
+    const { visibility } = await body(c, z.object({ visibility: z.enum(['workspace', 'private']) }));
+    return c.json({ access: await setBoardVisibility(c.get('db'), actor(c), boardId(c), visibility) });
+  });
+  api.put('/boards/:id/access/:kind/:subject', async (c) => {
+    const { role } = await body(c, z.object({ role: z.enum(['viewer', 'editor']) }));
+    const subject = uuidParam(c.req.param('subject'));
+    return c.json({ access: await shareBoard(c.get('db'), actor(c), boardId(c), accessKind(c), subject, role) });
+  });
+  api.delete('/boards/:id/access/:kind/:subject', async (c) => {
+    const subject = uuidParam(c.req.param('subject'));
+    return c.json({ access: await unshareBoard(c.get('db'), actor(c), boardId(c), accessKind(c), subject) });
   });
 
   // Open milestones, or with closed=true all of them: of every project the person sees, or of one.

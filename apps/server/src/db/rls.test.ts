@@ -2,7 +2,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from 'drizzle-orm';
 import { inWorkspace, type Db } from './client.js';
-import { executors, groupMembers, groups, inboxItems, members, milestones, projectAccess, projectExecutors, projects, sessions, taskMessages, taskLinks, tasks, users, workspaces } from './schema.js';
+import { boardAccess, boardProjects, boards, executors, groupMembers, groups, inboxItems, members, milestones, projectAccess, projectExecutors, projects, sessions, taskMessages, taskLinks, tasks, users, workspaces } from './schema.js';
 import { createTestDb } from '../test/db.js';
 
 /** Drizzle wraps the driver error: match on the Postgres message underneath. */
@@ -179,6 +179,28 @@ describe('row-level security', () => {
     assert.equal(rows.length, 0);
     await assert.rejects(
       inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.insert(groups).values({ workspaceId: wsB, name: 'x' })),
+      pgError(/row-level security/),
+    );
+  });
+
+  it('hides a private board, and the private projects on a shared one', async () => {
+    const [zed] = await db.select().from(users).where(sql`name = 'Zed'`);
+    const [secret] = await db.insert(projects).values({ workspaceId: wsB, slug: 'secret', name: 'Secret', visibility: 'private' }).returning();
+    const [board] = await db.insert(boards).values({ workspaceId: wsB, name: 'Board', columns: [], allProjects: false }).returning();
+    await db.insert(boardProjects).values({ workspaceId: wsB, boardId: board.id, projectId: secret.id });
+    const seen = (workspaceId: string, userId: string | null) =>
+      inWorkspace(db, { workspaceId, userId }, async (tx) => [
+        (await tx.select().from(boards)).length,
+        (await tx.select().from(boardProjects)).length,
+        (await tx.select().from(boardAccess)).length,
+      ]);
+    assert.deepEqual(await seen(wsB, zed.id), [0, 0, 0]);
+    await db.insert(boardAccess).values({ workspaceId: wsB, boardId: board.id, userId: zed.id });
+    assert.deepEqual(await seen(wsB, zed.id), [1, 0, 1]);
+    assert.deepEqual(await seen(wsB, null), [1, 1, 1]);
+    assert.deepEqual(await seen(wsA, null), [0, 0, 0]);
+    await assert.rejects(
+      inWorkspace(db, { workspaceId: wsA, userId: null }, (tx) => tx.insert(boards).values({ workspaceId: wsB, name: 'x', columns: [] })),
       pgError(/row-level security/),
     );
   });
