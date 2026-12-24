@@ -1,9 +1,7 @@
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
-import { Search } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { api, type SearchResult } from '../api';
-import { MatchLine, Marked, useSettled } from '../components/Search';
+import { MatchLine, Marked, SearchBox, useAddressSearch } from '../components/Search';
 import { SourceState, SourceTag, StatusBadge } from '../components/bits';
 import { fullTime, relativeTime } from '../format';
 
@@ -11,28 +9,9 @@ const PAGE = 30;
 
 /** /search?q=…: every task found, with where. The address holds the search, so it can be shared. */
 export function SearchPage() {
-  const [params, setParams] = useSearchParams();
-  const q = params.get('q') ?? '';
+  const { q, setQ, params, set } = useAddressSearch();
   const sort = params.get('sort') === 'updated' ? 'updated' : 'relevance';
   const archived = params.get('archived') === 'true';
-  const [text, setText] = useState(q);
-  const settled = useSettled(text.trim(), 300);
-
-  const set = (name: string, value: string) =>
-    setParams(
-      (cur) => {
-        const next = new URLSearchParams(cur);
-        if (value) next.set(name, value);
-        else next.delete(name);
-        return next;
-      },
-      { replace: true },
-    );
-  useEffect(() => {
-    // Only what was typed here: when the address changes by itself, the box follows it.
-    if (settled === text.trim() && settled !== q) set('q', settled);
-  }, [settled]);
-  useEffect(() => setText((cur) => (cur.trim() === q ? cur : q)), [q]);
 
   const search = useInfiniteQuery({
     queryKey: ['search', 'page', { q, sort, archived }],
@@ -50,19 +29,7 @@ export function SearchPage() {
     <>
       <header className="topbar search-page__head">
         <h1 className="topbar__title">Search</h1>
-        <div className="search search-page__box">
-          <Search size={14} className="search__icon" />
-          <input
-            className="input"
-            type="search"
-            autoFocus
-            aria-label="Search"
-            placeholder='Words, "a phrase", -without'
-            maxLength={300}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
-        </div>
+        <SearchBox className="search-page__box" q={q} onSearch={setQ} label="Search" autoFocus placeholder='Words, "a phrase", -without, status:blocked' />
       </header>
       <div className="filters">
         <span className="muted" role="status">
@@ -87,7 +54,7 @@ export function SearchPage() {
         ) : total === 0 ? (
           <div className="empty">
             <div className="empty__title">Nothing found</div>
-            {archived ? 'Try fewer words.' : 'Try fewer words, or show archived tasks.'}
+            {archived ? 'Try fewer words or filters.' : 'Try fewer words or filters, or show archived tasks.'}
           </div>
         ) : (
           results.map((r) => <Result key={r.task.id} result={r} />)

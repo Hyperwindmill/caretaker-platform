@@ -118,6 +118,7 @@ describe('MCP server', () => {
     assert.ok(timeline.some((m: { content: string }) => m.content === 'Use the existing session table.'));
 
     const { total, tasks: found } = await call('task_search', { query: 'sessions table' });
+    assert.equal((await call('task_search', { query: 'sessions table status:draft assignee:me' })).total, total);
     assert.equal(total, 1);
     assert.equal(found[0].key, 'web-1');
     assert.match(found[0].matches[0].text, /existing \*\*session\*\* \*\*table\*\*/);

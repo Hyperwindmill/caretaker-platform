@@ -124,6 +124,13 @@ pnpm workspace, Node 26, TypeScript, ESM.
   MCP (`taskConditions`); each word may be in a different place of the task.
   An indexed message type must be one of `0000_init.sql`'s: an enum value
   added later cannot be used in the migration run that adds it.
+- **Filters are part of the search text** (`status:blocked -label:bug`):
+  `text_query.ts` splits them from the words, `services/filters.ts` turns each
+  into a condition, so every `q` takes them. An unknown filter or name is an
+  error that reads the same for what is hidden. In the web `q` lives in the
+  address (`useAddressSearch`) and is the only state: menus rewrite it with
+  `withFilter`. A new filter goes in both `FILTERS` (server and
+  `apps/web/src/search.ts`).
 - **A board is a view of tasks, never a way to them** (`boards`,
   `services/boards.ts`, `drizzle/0017`). Its columns group the fixed
   statuses, each in one column at most, and a dropped card takes the column's

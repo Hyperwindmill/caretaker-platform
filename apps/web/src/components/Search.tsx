@@ -1,9 +1,9 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { FolderKanban, Search, SquareKanban } from 'lucide-react';
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, type SearchMatch, type Segment } from '../api';
-import { markName, matchLink, matchPlace, searchLink } from '../search';
+import { filterValues, fold, markName, matchLink, matchPlace, searchLink, suggest, withFilter, type FilterName, type Suggestions } from '../search';
 import { StatusBadge } from './bits';
 
 /** A value once it has stopped changing for a moment. */
@@ -35,6 +35,149 @@ export function MatchLine({ taskKey, match }: { taskKey: string; match: SearchMa
   );
 }
 
+/** What could follow in a search being written. */
+function useSuggestions(text: string, enabled: boolean): Suggestions {
+  const options = useQuery({ queryKey: ['search-filters'], queryFn: api.searchFilters, enabled, staleTime: 30_000 });
+  return enabled ? suggest(text, options.data ?? {}) : { unfinished: false, items: [] };
+}
+
+/** The search in the page's address (?q=): it survives a reload, and can be shared. */
+export function useAddressSearch() {
+  const [params, setParams] = useSearchParams();
+  const set = (name: string, value: string) =>
+    setParams(
+      (cur) => {
+        const next = new URLSearchParams(cur);
+        if (value) next.set(name, value);
+        else next.delete(name);
+        return next;
+      },
+      { replace: true },
+    );
+  return { q: params.get('q') ?? '', setQ: (q: string) => set('q', q), params, set };
+}
+
+/** The box that searches a page, suggesting filters. `q` is what the page shows; it changes once the writing pauses. */
+export function SearchBox(props: { q: string; onSearch: (q: string) => void; label: string; placeholder: string; className?: string; autoFocus?: boolean }) {
+  const { q, onSearch } = props;
+  const id = useId();
+  const [text, setText] = useState(q);
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const { items, unfinished } = useSuggestions(text, open);
+  // A filter begun is not searched yet; the first value that fits is a Tab or Enter away.
+  const at = active < 0 && unfinished ? 0 : active;
+  const typed = text.trim();
+  const settled = useSettled(typed, 250);
+  const sent = useRef(q);
+  useEffect(() => {
+    if (settled !== typed || unfinished || settled === sent.current) return;
+    sent.current = settled;
+    onSearch(settled);
+  });
+  useEffect(() => {
+    // Changed elsewhere: by a menu of the page, or by going back.
+    if (q === sent.current) return;
+    sent.current = q;
+    setText(q);
+  }, [q]);
+
+  const write = (next: string) => {
+    setText(next);
+    setActive(-1);
+    setOpen(true);
+  };
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || items.length === 0) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActive(e.key === 'ArrowDown' ? (at + 1) % items.length : at <= 0 ? items.length - 1 : at - 1);
+    } else if (e.key === 'Enter' && items[at]) {
+      e.preventDefault();
+      write(items[at].text);
+    } else if (e.key === 'Tab' && !e.shiftKey && typed) {
+      e.preventDefault();
+      write(items[Math.max(at, 0)]!.text);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setOpen(false);
+    }
+  };
+
+  return (
+    <div className={`search ${props.className ?? ''}`}>
+      <Search size={14} className="search__icon" />
+      <input
+        className="input"
+        type="search"
+        role="combobox"
+        autoFocus={props.autoFocus}
+        aria-label={props.label}
+        aria-expanded={items.length > 0}
+        aria-controls={`${id}-list`}
+        aria-activedescendant={items[at] ? `${id}-${at}` : undefined}
+        placeholder={props.placeholder}
+        maxLength={300}
+        value={text}
+        onChange={(e) => write(e.target.value)}
+        onClick={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onKeyDown={onKeyDown}
+      />
+      {items.length > 0 && (
+        <ul id={`${id}-list`} className="suggestions" role="listbox" aria-label="Filters">
+          {items.map((s, i) => (
+            <li
+              key={s.label}
+              id={`${id}-${i}`}
+              role="option"
+              aria-selected={i === at}
+              className="suggestions__item"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => write(s.text)}
+            >
+              <span>{s.label}</span>
+              {s.hint && <span className="faint">{s.hint}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** A menu that writes one filter of the search, and shows what is written there. Values as `filterName` gives them. */
+export function FilterSelect(props: {
+  q: string;
+  onChange: (q: string) => void;
+  field: FilterName;
+  label: string;
+  any: string;
+  options: { value: string; label: string }[];
+}) {
+  const { q, field, options } = props;
+  const plain = (v: string) => fold(v.replaceAll('"', ''));
+  const written = filterValues(q, field);
+  const chosen = written.length === 1 ? options.find((o) => plain(o.value) === plain(written[0]!)) : undefined;
+  const other = written.length > 0 && !chosen;
+  return (
+    <select
+      className="select select--inline"
+      aria-label={props.label}
+      value={chosen?.value ?? (other ? '\n' : '')}
+      onChange={(e) => props.onChange(withFilter(q, field, e.target.value ? [e.target.value] : []))}
+    >
+      <option value="">{props.any}</option>
+      {other && <option value={'\n'}>{written.join(', ')}</option>}
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 const RESULTS = 8;
 const PLACES = 5;
 
@@ -45,18 +188,20 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
   const [active, setActive] = useState(0);
   /** Enter was pressed before the answer to what is written: it opens the first result when it comes. */
   const [eager, setEager] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
   const typed = text.trim();
+  const { items: filters, unfinished } = useSuggestions(text, true);
   const q = useSettled(typed);
   const search = useQuery({
     queryKey: ['search', { q, limit: RESULTS }],
     queryFn: () => api.search({ q, limit: RESULTS }),
-    enabled: q.length > 1,
+    enabled: q.length > 1 && !unfinished,
     placeholderData: keepPreviousData,
   });
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const boards = useQuery({ queryKey: ['boards'], queryFn: api.boards });
 
-  const asking = typed.length > 1;
+  const asking = typed.length > 1 && !unfinished;
   const settled = !asking || (typed === q && !search.isPlaceholderData && !search.isPending);
   const tasks = asking ? (search.data?.results ?? []) : [];
   const places = [
@@ -67,7 +212,19 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
     .filter((p) => p.marked)
     .slice(0, PLACES);
 
-  const items: { id: string; to: string; content: ReactNode }[] = [
+  const suggested = filters.map((s) => ({
+    id: `filter ${s.label}`,
+    text: s.text,
+    content: (
+      <>
+        <span className="palette__main">{s.label}</span>
+        {s.hint && <span className="faint">{s.hint}</span>}
+      </>
+    ),
+  }));
+  // The values of a filter come first: Enter writes one. The names of filters come last.
+  const items: ({ id: string; content: ReactNode } & ({ to: string } | { text: string }))[] = [
+    ...(unfinished ? suggested : []),
     ...tasks.map(({ task, title, matches }) => {
       const why = title.some((s) => s.match) ? undefined : matches[0];
       return {
@@ -103,17 +260,37 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
         </>
       ),
     })),
+    ...(unfinished ? [] : suggested),
   ];
   const total = search.data?.total ?? 0;
+  const found = tasks.length + places.length;
+  const groups: [name: string, from: number, count: number][] = [
+    ...(unfinished ? [['Values', 0, suggested.length] as [string, number, number]] : []),
+    ['Tasks', unfinished ? suggested.length : 0, tasks.length],
+    ['Go to', (unfinished ? suggested.length : 0) + tasks.length, places.length],
+    ...(unfinished ? [] : [['Filters', found, suggested.length] as [string, number, number]]),
+  ];
 
   const go = (to: string) => {
     onClose();
     navigate(to);
   };
+  const write = (next: string) => {
+    setText(next);
+    setActive(0);
+    setEager(false);
+  };
+  const choose = (item: (typeof items)[number]) => {
+    if ('to' in item) go(item.to);
+    else {
+      write(item.text);
+      input.current?.focus();
+    }
+  };
   useEffect(() => {
     if (!eager || !settled) return;
     setEager(false);
-    if (items[0]) go(items[0].to);
+    if (tasks.length || places.length) choose(items[0]!);
   });
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -124,11 +301,14 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
     } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && items.length) {
       e.preventDefault();
       setActive((active + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length);
+    } else if (e.key === 'Tab' && !e.shiftKey && typed && suggested.length) {
+      e.preventDefault();
+      choose(suggested.find((s) => s.id === items[active]?.id) ?? suggested[0]!);
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if ((e.ctrlKey || e.metaKey) && typed) go(searchLink(typed));
-      else if (!settled) setEager(true);
-      else if (items[active]) go(items[active].to);
+      else if (!settled && active === 0) setEager(true);
+      else if (items[active]) choose(items[active]);
     }
   };
 
@@ -144,7 +324,7 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
       }}
       onMouseMove={() => i !== active && setActive(i)}
       onMouseDown={(e) => e.preventDefault()}
-      onClick={() => go(items[i]!.to)}
+      onClick={() => choose(items[i]!)}
     >
       {items[i]!.content}
     </li>
@@ -157,6 +337,7 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
           <Search size={16} className="faint" />
           <input
             className="palette__input"
+            ref={input}
             autoFocus
             role="combobox"
             aria-label="Search tasks, projects and boards"
@@ -166,11 +347,7 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
             placeholder="Search tasks, comments, projects…"
             maxLength={300}
             value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              setActive(0);
-              setEager(false);
-            }}
+            onChange={(e) => write(e.target.value)}
             onKeyDown={onKeyDown}
           />
           <kbd>Esc</kbd>
@@ -178,12 +355,14 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
         <div className="palette__body">
           {asking && search.error && <div className="form-error palette__note">{search.error.message}</div>}
           <ul id="palette-results" role="listbox" aria-label="Results">
-            {tasks.length > 0 && <li className="palette__group" role="presentation">Tasks</li>}
-            {tasks.map((_, i) => option(i))}
-            {places.length > 0 && <li className="palette__group" role="presentation">Go to</li>}
-            {places.map((_, i) => option(tasks.length + i))}
+            {groups.map(([name, from, count]) => (
+              <Fragment key={name}>
+                {count > 0 && <li className="palette__group" role="presentation">{name}</li>}
+                {items.slice(from, from + count).map((_, i) => option(from + i))}
+              </Fragment>
+            ))}
           </ul>
-          {asking && settled && !search.error && items.length === 0 && <p className="faint palette__note">Nothing found.</p>}
+          {asking && settled && !search.error && found === 0 && <p className="faint palette__note">Nothing found.</p>}
         </div>
         <div className="palette__foot">
           <span>↑↓ to move</span>

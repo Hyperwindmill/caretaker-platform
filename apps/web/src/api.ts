@@ -1,4 +1,5 @@
 /** Client of the tracker's REST API. Shapes mirror apps/server's JSON. */
+import type { FilterOptions } from './search';
 
 export type TaskStatus = 'draft' | 'planning' | 'active' | 'reviewing' | 'paused' | 'blocked' | 'done';
 export type Priority = 'none' | 'low' | 'medium' | 'high' | 'urgent';
@@ -376,28 +377,6 @@ export interface SearchResult {
   messages: number;
 }
 
-export interface TaskQuery {
-  status?: TaskStatus[];
-  q?: string;
-  archived?: boolean;
-  agent?: string;
-  /** A connector's id, or `none` for tasks created here. */
-  source?: string;
-  milestone?: string;
-}
-
-function query(params: TaskQuery): string {
-  const s = new URLSearchParams();
-  if (params.status?.length) s.set('status', params.status.join(','));
-  if (params.q?.trim()) s.set('q', params.q.trim());
-  if (params.archived) s.set('archived', 'true');
-  if (params.agent) s.set('agent', params.agent);
-  if (params.source) s.set('source', params.source);
-  if (params.milestone) s.set('milestone', params.milestone);
-  const str = s.toString();
-  return str ? `?${str}` : '';
-}
-
 export const api = {
   me: () => request<{ user: User; publicUrl: string }>('GET', '/auth/me'),
   login: (email: string, password: string) => request<{ user: User }>('POST', '/auth/login', { email, password }),
@@ -441,10 +420,12 @@ export const api = {
         offset: String(params.offset ?? 0),
       })}`,
     ),
-  tasks: (params: TaskQuery & { project?: string }) =>
+  searchFilters: () => request<{ filters: FilterOptions }>('GET', '/search/filters').then((r) => r.filters),
+  /** `q` holds the filters too: see search.ts. */
+  tasks: ({ project, q, archived }: { project?: string; q: string; archived: boolean }) =>
     request<{ tasks: Task[] }>(
       'GET',
-      params.project ? `/projects/${params.project}/tasks${query(params)}` : `/tasks${query(params)}`,
+      `${project ? `/projects/${project}` : ''}/tasks?${new URLSearchParams({ q, ...(archived ? { archived: 'true' } : {}) })}`,
     ).then((r) => r.tasks),
   task: (key: string) => request<{ task: Task }>('GET', `/tasks/${key}`).then((r) => r.task),
   createTask: (
@@ -536,8 +517,8 @@ export const api = {
     request<{ board: Board }>('PATCH', `/boards/${id}`, patch).then((r) => r.board),
   deleteBoard: (id: string) => request<{ ok: true }>('DELETE', `/boards/${id}`),
   /** `user` is a person's id, or "me". */
-  boardCards: (id: string, narrow: { q: string; user: string }) =>
-    request<BoardCards>('GET', `/boards/${id}/cards?${new URLSearchParams(narrow)}`),
+  boardCards: (id: string, q: string) =>
+    request<BoardCards>('GET', `/boards/${id}/cards?${new URLSearchParams({ q })}`),
   boardAccess: (id: string) => request<{ access: BoardAccess }>('GET', `/boards/${id}/access`).then((r) => r.access),
   setBoardVisibility: (id: string, visibility: ProjectVisibility) =>
     request<{ access: BoardAccess }>('PUT', `/boards/${id}/visibility`, { visibility }).then((r) => r.access),

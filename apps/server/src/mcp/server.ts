@@ -57,7 +57,7 @@ You see what the person this token belongs to sees: a private project exists onl
 The tracker itself runs nothing. Agents, projects and their executors are configured here.`;
 
 const QUERY =
-  'Words found in the title, the text or the timeline, or a task key. "In quotes" for a phrase, -word to leave tasks out';
+  'Words found in the title, the text or the timeline, or a task key. "In quotes" for a phrase, -word to leave tasks out. Filters: status:blocked,paused (either) assignee:me assignee:"Ada Rossi" assignee:none agent: reporter: project:web label:bug priority:high milestone:"v1" source: updated:last-7d created:last-4w; -status:done leaves out. Text with a colon goes in quotes';
 
 const highlighted = (text: Segment[]) => text.map((s) => (s.match ? `**${s.text}**` : s.text)).join('');
 

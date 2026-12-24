@@ -44,7 +44,7 @@ export interface TaskFilter {
   source?: string;
   milestoneId?: string;
   includeArchived?: boolean;
-  /** Words and phrases, or a task's key: see text_query.ts. */
+  /** Words, phrases and `field:value` filters, or a task's key: see text_query.ts. */
   q?: string;
   /** These tasks only. */
   ids?: string[];
@@ -183,10 +183,11 @@ export function taskConditions(workspaceId: string, filter: TaskFilter, text: Te
   if (filter.source) conds.push(filter.source === 'none' ? isNull(taskSources.taskId) : eq(taskSources.connectorId, filter.source));
   if (filter.milestoneId) conds.push(eq(tasks.milestoneId, filter.milestoneId));
   // A task asked for by its key is found though archived.
-  const asked = text && isKey(text.key);
+  const asked = text?.key && isKey(text.key);
   const unlessAsked = (cond: SQL) => conds.push(asked ? or(cond, asked)! : cond);
   if (!filter.includeArchived) unlessAsked(eq(tasks.archived, false));
-  if (text) {
+  if (text) conds.push(...text.filters);
+  if (text?.key) {
     const like = `%${text.key.replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
     const ways: SQL[] = [ilike(tasks.title, like)];
     // Part of a key has a digit in it: a project's name alone is not all its tasks.
@@ -212,7 +213,7 @@ export async function countTasks(db: Db, workspaceId: string, filter: TaskFilter
     .from(tasks)
     .innerJoin(projects, eq(projects.id, tasks.projectId))
     .leftJoin(taskSources, eq(taskSources.taskId, tasks.id))
-    .where(taskConditions(workspaceId, filter, await resolveText(db, filter.q)))
+    .where(taskConditions(workspaceId, filter, await resolveText(db, workspaceId, filter.q)))
     .groupBy(tasks.status);
   return new Map(rows.map((r) => [r.status, r.n]));
 }
@@ -229,7 +230,7 @@ export async function listTasks(db: Db, workspaceId: string, filter: TaskFilter 
     .leftJoin(taskSources, eq(taskSources.taskId, tasks.id))
     .leftJoin(connectors, eq(connectors.id, taskSources.connectorId))
     .leftJoin(milestones, eq(milestones.id, tasks.milestoneId))
-    .where(taskConditions(workspaceId, filter, await resolveText(db, filter.q)))
+    .where(taskConditions(workspaceId, filter, await resolveText(db, workspaceId, filter.q)))
     .orderBy(...(filter.order === 'priority' ? [desc(tasks.priority), asc(tasks.createdAt)] : [desc(tasks.updatedAt)]))
     .limit(Math.min(filter.limit ?? 500, 500));
   return rows.map(toView);

@@ -56,7 +56,7 @@ describe('search', () => {
   after(() => close());
 
   it('reads words, phrases and exclusions', () => {
-    const short = (q: string) => parseQuery(q).map((w) => `${w.not ? '-' : ''}${w.phrase ? `"${w.text}"` : w.text}${w.prefix ? '*' : ''}`);
+    const short = (q: string) => parseQuery(q).words.map((w) => `${w.not ? '-' : ''}${w.phrase ? `"${w.text}"` : w.text}${w.prefix ? '*' : ''}`);
     assert.deepEqual(short('sessione scad'), ['sessione', 'scad*']);
     assert.deepEqual(short('sessione '), ['sessione']);
     assert.deepEqual(short('"a b" -c -"d e" web-1'), ['"a b"', '-c', '-"d e"', 'web-1*']);
@@ -174,5 +174,89 @@ describe('search', () => {
   it('saves the longest texts', async () => {
     const words = Array.from({ length: 60_000 }, (_, i) => String.fromCodePoint(20_000 + (i % 20_000))).join(' ');
     await as('Ada', 'POST', '/projects/web/tasks', { title: words, objective: words + ' fine' });
+  });
+
+  it('tells filters from text', () => {
+    const { words, filters, rest } = parseQuery('login status:blocked,Paused -label:"needs info" https://a.b std::sort localhost:80 Note: scad');
+    assert.deepEqual(filters, [
+      { field: 'status', not: false, values: [{ text: 'blocked', quoted: false }, { text: 'Paused', quoted: false }] },
+      { field: 'label', not: true, values: [{ text: 'needs info', quoted: true }] },
+    ]);
+    assert.deepEqual(words.map((w) => w.text), ['login', 'https://a.b', 'std::sort', 'localhost:80', 'Note:', 'scad']);
+    assert.equal(rest, 'login https://a.b std::sort localhost:80 Note: scad');
+    assert.equal(parseQuery('"error:foo"').words[0]!.text, 'error:foo');
+    assert.equal(parseQuery('milestone:"v1, beta","v 2"').filters[0]!.values.length, 2);
+  });
+
+  describe('filters', () => {
+    // web-4 is the longest text of the test above.
+    const web = (q: string) => keys(`${q} -label:long`);
+    before(async () => {
+      await as('Ada', 'PATCH', '/tasks/web-4', { labels: ['long'] });
+      const id = async (name: string) => (await as('Ada', 'GET', '/people')).people.find((p: any) => p.name === name).id;
+      const { milestone } = await as('Ada', 'POST', '/projects/web/milestones', { name: 'Beta uno', dueDate: '2030-01-01' });
+      await as('Bruno', 'POST', '/projects/secret/milestones', { name: 'Hidden', dueDate: '2030-01-01' });
+      await as('Ada', 'PATCH', '/tasks/web-1', { assigneeUserId: await id('Ada'), milestoneId: milestone.id, priority: 'high' });
+      await as('Ada', 'PATCH', '/tasks/web-2', { assigneeUserId: await id('Carla') });
+      await as('Ada', 'PUT', '/tasks/web-1/status', { status: 'active' });
+      await as('Bruno', 'PATCH', '/tasks/secret-1', { labels: ['Classified'] });
+    });
+
+    it('narrows by each field, alone or with words', async () => {
+      assert.deepEqual(await web('status:active'), ['web-1']);
+      assert.deepEqual(await web('status:draft,active project:web'), ['web-1', 'web-2']);
+      assert.deepEqual(await web('assignee:me'), ['web-1']);
+      assert.deepEqual(await keys('assignee:me', 'Carla'), ['web-2']);
+      assert.deepEqual(await web('assignee:none'), ['secret-1']);
+      assert.deepEqual(await web('reporter:bruno'), ['secret-1']);
+      assert.deepEqual(await web('project:Web priority:high'), ['web-1']);
+      assert.deepEqual(await web('label:URGENTE'), ['web-2']);
+      assert.deepEqual(await web('label:none project:web'), ['web-1']);
+      assert.deepEqual(await web('milestone:"beta uno"'), ['web-1']);
+      assert.deepEqual(await web('source:none agent:none sessione status:draft'), ['secret-1', 'web-2']);
+      assert.deepEqual(await web('status:active safari'), []);
+    });
+
+    it('leaves out what a filter with a minus finds, and only that', async () => {
+      assert.deepEqual(await web('-status:active'), ['secret-1', 'web-2']);
+      assert.deepEqual(await web('-assignee:ada'), ['secret-1', 'web-2']);
+      assert.deepEqual(await web('-milestone:"Beta uno" -project:secret'), ['web-2']);
+    });
+
+    it('looks back in time', async () => {
+      await db.execute(sql`UPDATE tasks SET updated_at = now() - interval '10 days' WHERE key = 'web-2'`);
+      assert.deepEqual(await web('updated:last-7d'), ['secret-1', 'web-1']);
+      assert.deepEqual(await web('-updated:last-1w'), ['web-2']);
+      assert.deepEqual(await web('updated:last-2w created:last-24h'), ['secret-1', 'web-1', 'web-2']);
+    });
+
+    it('says what is written wrong, and nothing of what is hidden', async () => {
+      const error = async (q: string, who = 'Ada') => (await search(who, q)).error;
+      assert.match(await error('statsu:done'), /^There is no filter statsu: use status, .*"statsu:done" in quotes$/);
+      assert.match(await error('status:open'), /^status: there is no "open"; use draft, /);
+      assert.equal(await error('status: draft'), 'status: needs a value right after the colon');
+      assert.equal(await error('assignee:"me"'), 'assignee: there is no "me"');
+      assert.match(await error('updated:yesterday'), /last-24h/);
+      assert.equal(await error('project:secret', 'Carla'), 'project: there is no "secret"');
+      assert.equal(await error('project:nowhere', 'Carla'), 'project: there is no "nowhere"');
+      assert.equal(await error('milestone:hidden', 'Carla'), 'milestone: there is no "hidden"');
+      // A label is free text: one nobody uses is on no task.
+      assert.deepEqual(await keys('label:classified', 'Carla'), []);
+      assert.deepEqual(await keys('label:classified', 'Bruno'), ['secret-1']);
+    });
+
+    it('works in lists and boards, and suggests what the person sees', async () => {
+      const listed = async (path: string) => (await as('Carla', 'GET', path)).tasks.map((t: any) => t.key);
+      assert.deepEqual(await listed('/projects/web/tasks?q=status%3Aactive'), ['web-1']);
+      assert.deepEqual(await listed('/tasks?q=assignee%3Ame'), ['web-2']);
+      const { board } = await as('Carla', 'POST', '/boards', { name: 'Filtered' });
+      const cards = await as('Carla', 'GET', `/boards/${board.id}/cards?q=assignee%3Ame`);
+      assert.equal(cards.columns.reduce((n: number, c: any) => n + c.total, 0), 1);
+      const { filters } = await as('Carla', 'GET', '/search/filters');
+      assert.deepEqual(filters.project, [{ value: 'web', name: 'Web' }]);
+      assert.deepEqual(filters.milestone, [{ value: 'Beta uno' }]);
+      assert.deepEqual(filters.label.map((l: any) => l.value), ['long', 'urgente']);
+      assert.deepEqual(filters.assignee.map((p: any) => p.value), ['Ada', 'Bruno', 'Carla']);
+    });
   });
 });

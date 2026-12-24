@@ -1,27 +1,22 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Plus, Search } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { api, type TaskStatus } from '../api';
+import { Plus } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { api, type Milestone, type TaskStatus } from '../api';
 import { ExecutorBinding } from '../components/ExecutorBinding';
 import { MilestoneChip, MilestoneStrip, NewMilestoneButton } from '../components/Milestones';
 import { ProjectAccessButton } from '../components/ProjectAccess';
-import { MatchLine, useSettled } from '../components/Search';
+import { FilterSelect, MatchLine, SearchBox, useAddressSearch } from '../components/Search';
 import { PriorityLabel, Progress, SourceState, SourceTag, StatusBadge } from '../components/bits';
-import { searchLink } from '../search';
+import { filterName, filterValues, fold, searchLink, withFilter } from '../search';
 import { fullTime, relativeTime, STATUS_COLORS, STATUS_ORDER } from '../format';
 
-/** The task list: all tasks of the workspace, or one project's at /projects/:slug (?milestone=<id> for one milestone's). */
+/** The task list: all tasks of the workspace, or one project's at /projects/:slug. ?q= holds the search, with its filters. */
 export function TasksPage() {
   const { slug } = useParams();
   const navigate = useNavigate();
-  const [statuses, setStatuses] = useState<TaskStatus[]>([]);
-  const [text, setText] = useState('');
-  const q = useSettled(text);
-  const [archived, setArchived] = useState(false);
-  const [source, setSource] = useState('');
-  const [params, setParams] = useSearchParams();
-  const milestone = (slug && params.get('milestone')) || undefined;
+  const { q, setQ, params, set } = useAddressSearch();
+  const archived = params.get('archived') === 'true';
 
   const project = useQuery({
     queryKey: ['project', slug],
@@ -29,8 +24,8 @@ export function TasksPage() {
     enabled: !!slug,
   });
   const tasks = useQuery({
-    queryKey: ['tasks', { slug, statuses, q, archived, source, milestone }],
-    queryFn: () => api.tasks({ project: slug, status: statuses, q, archived, source: source || undefined, milestone }),
+    queryKey: ['tasks', { slug, q, archived }],
+    queryFn: () => api.tasks({ project: slug, q, archived }),
     placeholderData: keepPreviousData,
   });
 
@@ -39,13 +34,25 @@ export function TasksPage() {
   const milestones = useQuery({ queryKey: ['milestones', slug ?? null], queryFn: () => api.milestones(slug) });
   const milestoneOf = useMemo(() => new Map(milestones.data?.map((m) => [m.id, m])), [milestones.data]);
 
+  // The menus write the search's own filters: what they show is what is written there.
+  const statuses = filterValues(q, 'status').map((s) => s.toLowerCase());
   const toggle = (s: TaskStatus) =>
-    setStatuses((cur) => (cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s]));
+    setQ(withFilter(q, 'status', statuses.includes(s) ? statuses.filter((x) => x !== s) : [...statuses, s]));
+  const inMilestone = filterValues(q, 'milestone');
+  const milestone = inMilestone.length === 1 ? milestones.data?.find((m) => fold(m.name) === fold(inMilestone[0]!)) : undefined;
+  const selectMilestone = (m: Milestone | undefined) => setQ(withFilter(q, 'milestone', m ? [filterName('milestone', m.name)] : []));
+  // Renamed while it is selected: the search follows the name.
+  const [last, setLast] = useState<Milestone>();
+  useEffect(() => {
+    if (milestone) return setLast(milestone);
+    const renamed = last && inMilestone[0] && fold(last.name) === fold(inMilestone[0]) && milestones.data?.find((m) => m.id === last.id);
+    if (renamed) selectMilestone(renamed);
+  }, [milestones.data, milestone]);
 
   // Not found, or private and not for this person: the same answer.
   if (slug && project.error) return <div className="empty">{project.error.message}</div>;
 
-  const newTask = slug ? `/tasks/new?${new URLSearchParams({ project: slug, ...(milestone ? { milestone } : {}) })}` : '/tasks/new';
+  const newTask = slug ? `/tasks/new?${new URLSearchParams({ project: slug, ...(milestone ? { milestone: milestone.id } : {}) })}` : '/tasks/new';
   const title = slug ? (project.data?.name ?? slug) : 'All tasks';
 
   return (
@@ -62,16 +69,7 @@ export function TasksPage() {
         <div className="topbar__actions">
           {project.data && <ProjectAccessButton key={project.data.id} project={project.data} />}
           {project.data && <ExecutorBinding project={project.data} />}
-          <div className="search">
-            <Search size={14} className="search__icon" />
-            <input
-              className="input"
-              placeholder="Search in this list"
-              maxLength={300}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-            />
-          </div>
+          <SearchBox key={slug ?? ''} q={q} onSearch={setQ} label="Search in this list" placeholder="Search in this list" />
           <button className="btn btn--primary" onClick={() => navigate(newTask)}>
             <Plus size={14} /> New task
           </button>
@@ -83,8 +81,8 @@ export function TasksPage() {
           key={slug}
           projectSlug={slug}
           milestones={milestones.data}
-          selected={milestone}
-          onSelect={(id) => setParams(id ? { milestone: id } : {}, { replace: true })}
+          selected={milestone?.id}
+          onSelect={(id) => selectMilestone(milestones.data.find((m) => m.id === id))}
         />
       )}
 
@@ -100,21 +98,20 @@ export function TasksPage() {
           </button>
         ))}
         <div className="filters__right">
-          {q.trim() && <Link to={searchLink(q)}>Search everywhere</Link>}
-          {(sources.length > 0 || source) && (
-            <select className="select select--inline" aria-label="Source" value={source} onChange={(e) => setSource(e.target.value)}>
-              <option value="">Any source</option>
-              <option value="none">Created here</option>
-              {sources.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+          {q && <Link to={searchLink(q)}>Search everywhere</Link>}
+          {(sources.length > 0 || filterValues(q, 'source').length > 0) && (
+            <FilterSelect
+              q={q}
+              onChange={setQ}
+              field="source"
+              label="Source"
+              any="Any source"
+              options={[{ value: 'none', label: 'Created here' }, ...sources.map((c) => ({ value: filterName('source', c.name), label: c.name }))]}
+            />
           )}
           {slug && milestones.data?.length === 0 && <NewMilestoneButton projectSlug={slug} />}
           <label className="checkbox-label">
-            <input type="checkbox" checked={archived} onChange={(e) => setArchived(e.target.checked)} />
+            <input type="checkbox" checked={archived} onChange={(e) => set('archived', e.target.checked ? 'true' : '')} />
             Show archived
           </label>
         </div>
@@ -126,7 +123,7 @@ export function TasksPage() {
         ) : tasks.data?.length === 0 ? (
           <div className="empty">
             <div className="empty__title">No tasks here yet</div>
-            {statuses.length || q || source || milestone ? 'Nothing matches these filters.' : 'Create the first one with New task.'}
+            {q ? 'Nothing matches these filters.' : 'Create the first one with New task.'}
           </div>
         ) : (
           <table className="table">

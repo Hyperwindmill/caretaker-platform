@@ -52,7 +52,7 @@ export async function searchTasks(
   workspaceId: string,
   { q, sort = 'relevance', limit = 30, offset = 0, ...filter }: SearchOptions,
 ): Promise<{ total: number; results: SearchResult[] }> {
-  const text = await resolveText(db, q);
+  const text = await resolveText(db, workspaceId, q);
   if (!text) return { total: 0, results: [] };
   const where = taskConditions(workspaceId, { ...filter, q, liveProjects: !filter.includeArchived }, text);
   // A title counts more than a text and a text more than a comment (the weights in the
@@ -74,7 +74,7 @@ export async function searchTasks(
   const page = rowsOf<{ id: string; total: number }>(
     await db.execute(sql`
       WITH matched AS MATERIALIZED (
-        SELECT ${tasks.id} AS id, ${isKey(text.key)} IS TRUE AS asked
+        SELECT ${tasks.id} AS id, ${text.key ? isKey(text.key) : sql`false`} IS TRUE AS asked
         FROM ${tasks}
         JOIN ${projects} ON ${eq(projects.id, tasks.projectId)}
         LEFT JOIN ${taskSources} ON ${eq(taskSources.taskId, tasks.id)}
@@ -158,8 +158,8 @@ export async function findMatches(db: Db, ids: string[], text: TextQuery, each: 
 }
 
 /** The first place that says why each task is listed; null when its title already does. */
-export async function whyListed(db: Db, ids: string[], q: string | undefined): Promise<Map<string, Match | null>> {
-  const text = await resolveText(db, q);
+export async function whyListed(db: Db, workspaceId: string, ids: string[], q: string | undefined): Promise<Map<string, Match | null>> {
+  const text = await resolveText(db, workspaceId, q);
   if (!text?.any) return new Map();
   const places = await findMatches(db, ids.slice(0, SEARCH_LIMIT), text, 1);
   return new Map([...places].map(([id, p]) => [id, p.title.some((s) => s.match) ? null : (p.matches[0] ?? null)]));
