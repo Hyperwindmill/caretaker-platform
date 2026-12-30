@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign in · Caretaker Platform</title>
+    <link rel="icon" href="/login/logo.png" />
+    <link rel="stylesheet" href="/login/login.css" />
+    <script type="module" src="/login/login.js"></script>
+  </head>
+  <body>
+    <main>
+      <img src="/login/logo.png" width="56" height="56" alt="" />
+      <h1 id="title">Sign in</h1>
+      <p id="error" role="alert" hidden></p>
+
+      <form id="sign-in" hidden>
+        <label for="email">Email</label>
+        <input id="email" type="email" autocomplete="username" required autofocus />
+        <label for="password">Password</label>
+        <input id="password" type="password" autocomplete="current-password" required />
+        <button class="primary">Sign in</button>
+      </form>
+
+      <section id="consent" hidden>
+        <p><strong id="client"></strong> will know your name and email, <strong id="account"></strong>.</p>
+        <button id="approve" class="primary">Continue</button>
+        <button id="deny">Cancel</button>
+      </section>
+    </main>
+  </body>
+</html>

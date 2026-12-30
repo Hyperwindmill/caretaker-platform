@@ -48,6 +48,10 @@ To use it with your team, connect your own OpenID Connect provider: see
 [Sign-in](https://hyperwindmill.github.io/caretaker-platform/guide/administration/sign-in) and
 [Configuration](https://hyperwindmill.github.io/caretaker-platform/guide/reference/configuration).
 
+There is also `docker-compose.supabase.yml`, an optional reference that runs the tracker
+[on Supabase](https://hyperwindmill.github.io/caretaker-platform/guide/administration/supabase):
+its Postgres and its Auth instead of plain Postgres and Keycloak.
+
 ## Guide
 
 - **Start**: [getting started](https://hyperwindmill.github.io/caretaker-platform/guide/introduction/getting-started),
