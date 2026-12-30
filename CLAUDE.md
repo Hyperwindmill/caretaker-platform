@@ -72,6 +72,11 @@ pnpm workspace, Node 26, TypeScript, ESM.
   `components/MarkdownEditor.tsx` (Tiptap with `@tiptap/markdown`, loaded
   lazily): markdown stays the stored format. `/tasks/new` creates a task with
   the task page's layout.
+- `docker-compose.supabase.yml`, `deploy/supabase/` — an optional reference:
+  Supabase's Postgres and Auth instead of plain Postgres and Keycloak, with our
+  own sign-in page. The server knows nothing of it: OIDC stays generic.
+  Migrations must also run there, as a role that is no superuser; its
+  `supautils` extension crashes on `GRANT … TO CURRENT_USER`.
 - `website` — the public site and guide (VitePress), deployed to GitHub Pages
   by `.github/workflows/pages.yml` on every push to `main` that touches it. A
   feature that changes what people see updates its page there: the README only

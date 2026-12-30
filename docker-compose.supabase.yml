@@ -1,0 +1,170 @@
+# Caretaker Platform on Supabase: its Postgres and its Auth (as the OpenID
+# Connect provider) in place of the plain Postgres and Keycloak of
+# docker-compose.yml. A reference, separate from it: its own project, volumes
+# and data. Only the two Supabase services the tracker needs run here; the
+# Data API, Studio, Storage and the rest do not.
+#
+#   docker compose -f docker-compose.supabase.yml up -d --build
+#   docker compose -f docker-compose.supabase.yml run --rm user ada@example.com "Ada Lovelace"
+#
+# Then open http://localhost:9090. Guide: website/guide/administration/supabase.md
+#
+# From .env it reads POSTGRES_PASSWORD, PUBLIC_URL, TRACKER_PORT, ALLOWED_EMAILS
+# and the connectors' settings as docker-compose.yml does, plus AUTH_PORT and
+# AUTH_URL. The OIDC_* settings are ignored: they are worked out here.
+
+name: caretaker-platform-supabase
+
+services:
+  db:
+    image: supabase/postgres:17.6.1.136
+    restart: unless-stopped
+    environment:
+      POSTGRES_HOST: /var/run/postgresql
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-caretaker}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-caretaker}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - db-config:/etc/postgresql-custom
+      # Run once, on an empty volume, after Supabase's own migrations.
+      - ./deploy/supabase/database.sql:/docker-entrypoint-initdb.d/migrations/99-caretaker.sql:ro
+    healthcheck:
+      # Over TCP: while it initialises, Postgres listens on the socket only.
+      test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+
+  # Makes the keys Supabase Auth signs with, the first time.
+  keys:
+    image: node:26-alpine
+    command: ["node", "/setup.mjs", "keys"]
+    volumes:
+      - ./deploy/supabase/setup.mjs:/setup.mjs:ro
+      - auth-keys:/keys
+
+  auth:
+    image: supabase/gotrue:v2.200.0
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      keys:
+        condition: service_completed_successfully
+    command: ["sh", "-c", "set -a && . /keys/auth.env && set +a && exec auth"]
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${POSTGRES_PASSWORD:-caretaker}@db:5432/postgres
+      API_EXTERNAL_URL: ${AUTH_URL:-http://localhost:${AUTH_PORT:-9091}}/auth/v1
+      GOTRUE_JWT_ISSUER: ${AUTH_URL:-http://localhost:${AUTH_PORT:-9091}}/auth/v1
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_EXP: 3600
+      GOTRUE_SITE_URL: ${AUTH_URL:-http://localhost:${AUTH_PORT:-9091}}
+      GOTRUE_OAUTH_SERVER_ENABLED: "true"
+      # Our page (deploy/supabase/login): Supabase Auth has none of its own.
+      GOTRUE_OAUTH_SERVER_AUTHORIZATION_PATH: /login
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      # Users are made with the `user` service. Before letting people sign up by
+      # themselves, configure SMTP and keep autoconfirm off: with it on, Auth
+      # vouches for emails nobody checked, and the tracker trusts it.
+      GOTRUE_DISABLE_SIGNUP: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "false"
+      GOTRUE_PASSWORD_MIN_LENGTH: 8
+      GOTRUE_RATE_LIMIT_HEADER: X-Forwarded-For
+    volumes:
+      - auth-keys:/keys:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:9999/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Registers the tracker with Supabase Auth, and keeps its address up to date.
+  client:
+    image: node:26-alpine
+    command: ["node", "/setup.mjs", "client"]
+    depends_on:
+      auth:
+        condition: service_healthy
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:9090}
+    volumes:
+      - ./deploy/supabase/setup.mjs:/setup.mjs:ro
+      - auth-keys:/keys:ro
+      - auth-client:/client
+
+  # Not a server: `run --rm user <email> [name]` makes a user, or changes the
+  # password of an existing one.
+  user:
+    profiles: [tools]
+    image: node:26-alpine
+    entrypoint: ["node", "/setup.mjs", "user"]
+    depends_on:
+      auth:
+        condition: service_healthy
+    volumes:
+      - ./deploy/supabase/setup.mjs:/setup.mjs:ro
+      - auth-keys:/keys:ro
+
+  # The sign-in page, and Supabase Auth behind it at /auth/v1.
+  login:
+    image: nginx:1.30-alpine
+    restart: unless-stopped
+    depends_on:
+      auth:
+        condition: service_healthy
+    environment:
+      AUTH_PORT: ${AUTH_PORT:-9091}
+    volumes:
+      - ./deploy/supabase/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./deploy/supabase/login:/srv/login:ro
+      - ./apps/web/public/logo.png:/srv/logo.png:ro
+    ports:
+      - "${AUTH_PORT:-9091}:${AUTH_PORT:-9091}"
+      # The tracker's: see its network_mode.
+      - "${TRACKER_PORT:-9090}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:$$AUTH_PORT/login"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  tracker:
+    build: .
+    image: caretaker-platform:local
+    restart: unless-stopped
+    # Supabase Auth publishes one address for browsers and servers alike. Sharing
+    # the network of `login`, the tracker finds it at localhost as browsers do.
+    # Restart `login` with docker compose, which restarts the tracker with it.
+    network_mode: service:login
+    depends_on:
+      db:
+        condition: service_healthy
+      client:
+        condition: service_completed_successfully
+      login:
+        condition: service_healthy
+        restart: true
+    command: ["sh", "-c", "set -a && . /client/oidc.env && set +a && exec node dist/index.js"]
+    environment:
+      # A database and a role of its own, away from what Supabase's APIs serve.
+      DATABASE_URL: postgres://caretaker:${POSTGRES_PASSWORD:-caretaker}@db:5432/caretaker
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:9090}
+      OIDC_ISSUER: ${AUTH_URL:-http://localhost:${AUTH_PORT:-9091}}/auth/v1
+      OIDC_ALLOW_HTTP: ${OIDC_ALLOW_HTTP:-true}
+      ALLOWED_EMAILS: ${ALLOWED_EMAILS:-}
+      SECRETS_KEY: ${SECRETS_KEY:-}
+      SECRETS_KEY_PREVIOUS: ${SECRETS_KEY_PREVIOUS:-}
+      CONNECTOR_PRIVATE_HOSTS: ${CONNECTOR_PRIVATE_HOSTS:-}
+    volumes:
+      - auth-client:/client:ro
+
+volumes:
+  db-data:
+  db-config:
+  auth-keys:
+  auth-client:

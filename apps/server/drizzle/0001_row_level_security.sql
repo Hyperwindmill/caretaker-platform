@@ -18,7 +18,12 @@ BEGIN
 END
 $$;
 --> statement-breakpoint
-GRANT caretaker_app TO CURRENT_USER;
+-- By name: `TO CURRENT_USER` crashes Supabase's Postgres (its supautils extension).
+DO $$
+BEGIN
+  EXECUTE format('GRANT caretaker_app TO %I', current_user);
+END
+$$;
 --> statement-breakpoint
 GRANT USAGE ON SCHEMA public TO caretaker_app;
 --> statement-breakpoint

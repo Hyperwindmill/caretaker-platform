@@ -66,6 +66,7 @@ export default defineConfig({
         text: 'Administration',
         items: [
           { text: 'Sign-in', link: guide('administration', 'sign-in') },
+          { text: 'On Supabase', link: guide('administration', 'supabase') },
           { text: 'Users, groups & access', link: guide('administration', 'access') },
         ],
       },
@@ -79,7 +80,7 @@ export default defineConfig({
       message:
         'Released under the MIT license.<br>' +
         'Caretaker is an independent project, not affiliated with, endorsed or sponsored by any other company named on this site. ' +
-        'YouTrack is a trademark of JetBrains s.r.o.; Claude and Claude Code are trademarks of Anthropic, PBC; all other product names and brands are the property of their respective owners.',
+        'YouTrack is a trademark of JetBrains s.r.o.; Supabase is a trademark of Supabase, Inc.; Claude and Claude Code are trademarks of Anthropic, PBC; all other product names and brands are the property of their respective owners.',
     },
   },
 });

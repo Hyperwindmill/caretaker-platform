@@ -9,6 +9,7 @@ The tracker reads its settings from the environment. With Docker Compose they go
 | `PUBLIC_URL` | The address browsers use. With `https://` session cookies are `Secure`. |
 | `TRACKER_PORT` | The tracker's port on the host. Default `9090`. |
 | `KEYCLOAK_PORT` | The development Keycloak's port on the host. Default `9091`. |
+| `AUTH_PORT`, `AUTH_URL` | Only with [the Supabase compose file](../administration/supabase): the sign-in page's port on the host (default `9091`) and its address. |
 
 ## Database
 
