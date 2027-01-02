@@ -1,0 +1,21 @@
+{
+  "name": "caretaker-platform",
+  "version": "0.1.0",
+  "description": "Work on your Caretaker Platform tasks from your agents",
+  "license": "MIT",
+  "userConfig": {
+    "url": {
+      "type": "string",
+      "title": "Platform address",
+      "description": "The address you open in the browser, without a final slash. For example https://tasks.example.com",
+      "required": true
+    },
+    "token": {
+      "type": "string",
+      "title": "Access token",
+      "description": "Create one in Platform, under Access tokens. It starts with ctp_",
+      "sensitive": true,
+      "required": true
+    }
+  }
+}

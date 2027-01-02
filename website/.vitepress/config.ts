@@ -58,6 +58,7 @@ export default defineConfig({
         text: 'Connect',
         items: [
           { text: 'caretaker', link: guide('connect', 'caretaker') },
+          { text: 'Plugin', link: guide('connect', 'plugin') },
           { text: 'MCP clients', link: guide('connect', 'mcp') },
           { text: 'YouTrack', link: guide('connect', 'youtrack') },
         ],

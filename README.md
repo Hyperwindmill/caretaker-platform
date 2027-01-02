@@ -60,6 +60,7 @@ its Postgres and its Auth instead of plain Postgres and Keycloak.
   [milestones](https://hyperwindmill.github.io/caretaker-platform/guide/work/milestones), [boards](https://hyperwindmill.github.io/caretaker-platform/guide/work/boards),
   [inbox](https://hyperwindmill.github.io/caretaker-platform/guide/work/inbox), [search](https://hyperwindmill.github.io/caretaker-platform/guide/work/search)
 - **Connect**: [caretaker](https://hyperwindmill.github.io/caretaker-platform/guide/connect/caretaker),
+  [plugin](https://hyperwindmill.github.io/caretaker-platform/guide/connect/plugin),
   [MCP clients](https://hyperwindmill.github.io/caretaker-platform/guide/connect/mcp), [YouTrack](https://hyperwindmill.github.io/caretaker-platform/guide/connect/youtrack)
 - **Administration**: [sign-in](https://hyperwindmill.github.io/caretaker-platform/guide/administration/sign-in),
   [users, groups & access](https://hyperwindmill.github.io/caretaker-platform/guide/administration/access),

@@ -1,0 +1,12 @@
+{
+  "name": "caretaker-platform",
+  "description": "The Caretaker Platform plugin",
+  "owner": { "name": "Hyperwindmill" },
+  "plugins": [
+    {
+      "name": "caretaker-platform",
+      "source": "./plugin",
+      "description": "Work on your Caretaker Platform tasks from your agents"
+    }
+  ]
+}

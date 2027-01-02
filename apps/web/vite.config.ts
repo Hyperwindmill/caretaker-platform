@@ -8,6 +8,7 @@ export default defineConfig({
     proxy: {
       '/api': 'http://localhost:9090',
       '/orchestrator': 'http://localhost:9090',
+      '/mcp': 'http://localhost:9090',
     },
   },
 });
