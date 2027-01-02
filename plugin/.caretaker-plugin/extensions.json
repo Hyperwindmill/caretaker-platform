@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "extensions": {
+    "app.service": [
+      {
+        "id": "platform",
+        "label": "Caretaker Platform",
+        "secrets": { "db": "", "access": "", "encryption": "", "token": "ctp_", "executor": "cte_" },
+        "containers": {
+          "db": {
+            "image": "postgres:17-alpine",
+            "env": { "POSTGRES_DB": "caretaker", "POSTGRES_USER": "caretaker", "POSTGRES_PASSWORD": "${secret.db}" },
+            "data": "/var/lib/postgresql/data",
+            "ready": ["pg_isready", "-h", "127.0.0.1", "-U", "caretaker", "-d", "caretaker"]
+          },
+          "app": {
+            "build": { "context": "..", "dockerfile": "Dockerfile" },
+            "env": {
+              "DATABASE_URL": "postgres://caretaker:${secret.db}@db:5432/caretaker",
+              "PUBLIC_URL": "${url}",
+              "SECRETS_KEY": "${secret.encryption}",
+              "LOCAL_ACCESS_SECRET": "${secret.access}",
+              "LOCAL_ACCESS_TOKEN": "${secret.token}",
+              "LOCAL_EXECUTOR_TOKEN": "${secret.executor}"
+            },
+            "port": 8080,
+            "health": "/api/health"
+          }
+        },
+        "settings": { "url": "${url}", "token": "${secret.token}" },
+        "login": { "ticket": "/api/local/ticket", "enter": "/api/local/enter", "secret": "access" }
+      }
+    ],
+    "app.orchestrator": [
+      { "id": "tasks", "service": "platform", "path": "/orchestrator/v1", "secret": "executor" }
+    ],
+    "ui.view": [{ "id": "platform", "label": "Platform", "service": "platform" }]
+  }
+}

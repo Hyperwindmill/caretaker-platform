@@ -242,6 +242,8 @@ pnpm workspace, Node 26, TypeScript, ESM.
   Only local `Host`s are answered. `poll` gives each of that executor's
   projects one here, once (`executors.importedProjects`). Outside this mode
   its routes are 404. The container must run read-only, writing only in `/tmp`.
+  `plugin/.caretaker-plugin/extensions.json` is how caretaker starts it: a
+  change to these variables, the routes or the `Dockerfile` goes there too.
 - **Custom fields** (`custom_fields`, `task_custom_values`) add to the primary
   task fields and never replace them. Not exposed yet.
 
