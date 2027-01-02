@@ -77,6 +77,11 @@ pnpm workspace, Node 26, TypeScript, ESM.
   own sign-in page. The server knows nothing of it: OIDC stays generic.
   Migrations must also run there, as a role that is no superuser; its
   `supautils` extension crashes on `GRANT … TO CURRENT_USER`.
+- `plugin`, `.claude-plugin/marketplace.json` — the plugin for Claude Code and
+  caretaker: two settings and the address of `/mcp`, no code. Its `.mcp.json`
+  stays in `plugin/`: at the root, Claude Code would load it for whoever works
+  on this repository. People get a change only when `version` in `plugin.json`
+  goes up. Check it with `claude plugin validate ./plugin`.
 - `website` — the public site and guide (VitePress), deployed to GitHub Pages
   by `.github/workflows/pages.yml` on every push to `main` that touches it. A
   feature that changes what people see updates its page there: the README only

@@ -2,6 +2,8 @@
 
 The tracker is an MCP server at `<your tracker>/mcp` (Streamable HTTP). From Claude Code, or any other MCP client that can send a header, you can write tasks, search, comment and read your inbox without opening the portal.
 
+In Claude Code and caretaker, [the plugin](./plugin) sets this up for you. For any other client, or to do it by hand:
+
 1. In the tracker, open **Access tokens** and create one. It is shown once.
 2. Add the server to your client. For Claude Code:
 
