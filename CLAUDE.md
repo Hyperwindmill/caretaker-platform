@@ -68,7 +68,8 @@ pnpm workspace, Node 26, TypeScript, ESM.
     configured only here.
 - `apps/web` — React 19 + Vite, React Router, TanStack Query, plain CSS with
   tokens in `src/styles.css` (dark, cyan accent: caretaker's look grown into a
-  portal). No component library. Task text and comments are written in
+  portal; `data-theme` picks light or dark, `theme.ts`). Colours come from the
+  tokens, so that both themes get them. No component library. Task text and comments are written in
   `components/MarkdownEditor.tsx` (Tiptap with `@tiptap/markdown`, loaded
   lazily): markdown stays the stored format. `/tasks/new` creates a task with
   the task page's layout.
@@ -228,6 +229,14 @@ pnpm workspace, Node 26, TypeScript, ESM.
   them when the email changes (`provisionUser`). An unverified email never
   links: `OIDC_TRUST_EMAIL` covers providers that send no `email_verified`.
   The first person to sign in administers the workspace.
+- **Local access** (`LOCAL_ACCESS_SECRET`; `auth/local.ts`, `services/local.ts`)
+  takes the place of OIDC, never beside it: one person, on a tracker that
+  caretaker starts on their computer. A single-use ticket opens the session.
+  At startup the tracker makes the owner, and the personal and executor token
+  given in the environment: the one exception to tokens made in the web UI.
+  Only local `Host`s are answered. `poll` gives each of that executor's
+  projects one here, once (`executors.importedProjects`). Outside this mode
+  its routes are 404. The container must run read-only, writing only in `/tmp`.
 - **Custom fields** (`custom_fields`, `task_custom_values`) add to the primary
   task fields and never replace them. Not exposed yet.
 

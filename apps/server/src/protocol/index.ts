@@ -44,3 +44,6 @@ export interface ChecklistItem {
 export function isBoardExecutor(version: string): boolean {
   return version.endsWith('-tasks');
 }
+
+/** An executor's project id, as it goes in the routes the tracker asks for. */
+export const REMOTE_PROJECT_RE = /^[a-z0-9][a-z0-9-]*$/;

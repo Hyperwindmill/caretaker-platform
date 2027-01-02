@@ -236,6 +236,8 @@ export const executors = pgTable(
     registeredAt: timestamp('registered_at', { withTimezone: true }),
     /** The executor's own projects, as its GET /api/projects last answered. */
     remoteProjects: jsonb('remote_projects').$type<RemoteProject[]>().notNull().default(sql`'[]'::jsonb`),
+    /** Local access only: the ids of its projects that were given one here, once. Unlinked, they do not come back. */
+    importedProjects: jsonb('imported_projects').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
     /** When the tracker last queued its periodic reads for this executor. */
     syncedAt: timestamp('synced_at', { withTimezone: true }),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),

@@ -15,6 +15,7 @@ import {
   SESSION_TTL_MS,
   type Principal,
 } from './services/auth.js';
+import { isLocalHost, LOCAL_CSP, type Tickets } from './auth/local.js';
 import type { LoginChecks, OidcProvider } from './auth/oidc.js';
 import { ServiceError } from './services/errors.js';
 import { createExecutor, listExecutors, revokeExecutor } from './services/executors.js';
@@ -100,6 +101,7 @@ import {
 import { CHECKLIST_STATUS_VALUES, PROTOCOL_VERSION, TASK_STATUS_VALUES } from './protocol/index.js';
 import { createPersonalToken, listPersonalTokens, revokePersonalToken } from './services/tokens.js';
 import { handleMcp } from './mcp/server.js';
+import type { LocalOwner } from './services/local.js';
 
 export const SESSION_COOKIE = 'ct_session';
 const LOGIN_COOKIE = 'ct_login';
@@ -110,7 +112,10 @@ export interface AppOptions {
   secureCookies?: boolean;
   /** Built web app to serve at `/` (SPA fallback to index.html). */
   webDir?: string;
-  oidc: OidcProvider;
+  /** Left out with `local`, which takes its place. */
+  oidc?: OidcProvider;
+  /** The tracker of one person on their own computer: see auth/local.ts. */
+  local?: LocalOwner & { tickets: Tickets };
   allowedEmails?: string[];
   /** Left out, connectors are off. */
   connectors?: ConnectorRuntime;
@@ -214,7 +219,8 @@ function intParam(value: string | undefined, name: string): number | undefined {
 }
 
 export function createApp(opts: AppOptions) {
-  const { db } = opts;
+  const { db, oidc, local } = opts;
+  if (!oidc === !local) throw new Error('Either oidc or local, and not both');
   const app = new Hono<Env>();
 
   app.onError((err, c) => {
@@ -226,14 +232,62 @@ export function createApp(opts: AppOptions) {
 
   const actor = (c: Context<Env>): Actor => ({ principal: c.get('principal'), client: 'web' });
 
+  if (local) {
+    app.use('*', async (c, next) => {
+      const host = c.req.header('host');
+      if (!isLocalHost(host)) return c.json({ error: 'This tracker answers only on localhost' }, 403);
+      // The cookie also comes with requests from pages on other ports of this computer, a page
+      // that another program shows: they may not write.
+      const origin = c.req.header('origin');
+      if (origin && !['GET', 'HEAD'].includes(c.req.method) && c.req.path.startsWith('/api/') && origin !== `http://${host}` && origin !== `https://${host}`) {
+        return c.json({ error: 'Requests from another page are refused' }, 403);
+      }
+      await next();
+      c.res.headers.set('Content-Security-Policy', LOCAL_CSP);
+    });
+  }
+
+  const startSession = async (c: Context, userId: string, idToken?: string) => {
+    setCookie(c, SESSION_COOKIE, await openSession(db, userId, idToken), {
+      httpOnly: true,
+      sameSite: 'Lax',
+      secure: opts.secureCookies ?? false,
+      path: '/',
+      maxAge: Math.floor(SESSION_TTL_MS / 1000),
+    });
+  };
+
   // --- Public ---------------------------------------------------------------
 
   app.get('/api/health', (c) => c.json({ ok: true, protocol: PROTOCOL_VERSION }));
 
+  // What the sign-in page offers: a provider to go to, or nothing but caretaker itself.
+  app.get('/api/auth/method', (c) => c.json({ method: local ? 'local' : 'oidc' }));
+
+  if (local) {
+    // Caretaker asks for a ticket with its secret, then sends the browser in with it.
+    app.post('/api/local/ticket', (c) => {
+      const ticket = local.tickets.issue(c.req.header('authorization'));
+      if (!ticket) return c.json({ error: 'The local access secret is required' }, 401, { 'WWW-Authenticate': 'Bearer' });
+      return c.json({ ticket }, 200, { 'Cache-Control': 'no-store' });
+    });
+    app.get('/api/local/enter', async (c) => {
+      c.header('Cache-Control', 'no-store');
+      if (!local.tickets.redeem(c.req.query('ticket') ?? '')) return c.redirect('/login?error=ticket', 302);
+      await startSession(c, local.userId);
+      // The web app keeps the theme for as long as this tab or frame lives (apps/web/src/theme.ts).
+      const theme = c.req.query('theme');
+      return c.redirect(theme === 'light' || theme === 'dark' ? `/?theme=${theme}` : '/', 302);
+    });
+  }
+  const notHere = (c: Context) => c.json({ error: 'Not found' }, 404);
+  app.all('/api/local/*', notHere);
+  if (!oidc) for (const path of ['/api/auth/login', '/api/auth/callback']) app.all(path, notHere);
+
   // Sign-in: redirect to the OpenID Provider, then back to /api/auth/callback.
   // The PKCE verifier, state and nonce wait in a short-lived HttpOnly cookie.
   app.get('/api/auth/login', async (c) => {
-    const { url, checks } = await opts.oidc.startLogin();
+    const { url, checks } = await oidc!.startLogin();
     const pending = { ...checks, returnTo: safeReturnTo(c.req.query('returnTo')) };
     setCookie(c, LOGIN_COOKIE, Buffer.from(JSON.stringify(pending)).toString('base64url'), {
       httpOnly: true,
@@ -263,7 +317,7 @@ export function createApp(opts: AppOptions) {
     const callbackUrl = new URL(`${opts.publicUrl}/api/auth/callback${reqUrl.search}`);
     let result;
     try {
-      result = await opts.oidc.finishLogin(callbackUrl, pending);
+      result = await oidc!.finishLogin(callbackUrl, pending);
     } catch (err) {
       console.warn('OIDC callback failed:', err instanceof Error ? err.message : err);
       return c.redirect('/login?error=failed', 302);
@@ -276,14 +330,7 @@ export function createApp(opts: AppOptions) {
       if (err instanceof ServiceError && err.status === 403) return c.redirect('/login?error=denied', 302);
       throw err;
     }
-    const token = await openSession(db, userId, result.idToken);
-    setCookie(c, SESSION_COOKIE, token, {
-      httpOnly: true,
-      sameSite: 'Lax',
-      secure: opts.secureCookies ?? false,
-      path: '/',
-      maxAge: Math.floor(SESSION_TTL_MS / 1000),
-    });
+    await startSession(c, userId, result.idToken);
     return c.redirect(safeReturnTo(pending.returnTo), 302);
   });
 
@@ -295,7 +342,7 @@ export function createApp(opts: AppOptions) {
     deleteCookie(c, SESSION_COOKIE, { path: '/' });
     let logoutUrl: string | null = null;
     try {
-      logoutUrl = await opts.oidc.logoutUrl(idToken);
+      logoutUrl = (await oidc?.logoutUrl(idToken)) ?? null;
     } catch {
       logoutUrl = null;
     }
@@ -798,7 +845,7 @@ export function createApp(opts: AppOptions) {
   orch.post('/poll', async (c) => {
     const r = await withExecutor(c);
     if ('response' in r) return r.response;
-    return c.json(await poll(db, r.executor, await json(c)));
+    return c.json(await poll(db, r.executor, await json(c), { importProjects: r.executor.id === local?.executorId }));
   });
   app.route('/orchestrator/v1', orch);
   app.all('/orchestrator/*', (c) => c.json({ error: 'Not found' }, 404));

@@ -8,7 +8,7 @@ import { badRequest, notFound } from './errors.js';
 export type Executor = typeof executors.$inferSelect;
 
 /** What the API shows of an executor: never the token hash. */
-export type ExecutorView = Omit<Executor, 'tokenHash'> & { online: boolean; createdByName: string | null };
+export type ExecutorView = Omit<Executor, 'tokenHash' | 'importedProjects'> & { online: boolean; createdByName: string | null };
 
 /** An executor polling at its slowest still checks in well within this. */
 export const ONLINE_WINDOW_MS = 2 * 60 * 1000;
@@ -18,7 +18,7 @@ export function isOnline(e: Pick<Executor, 'revokedAt' | 'lastSeenAt'>, now = Da
 }
 
 export function toExecutorView(e: Executor, createdByName: string | null): ExecutorView {
-  const { tokenHash: _omit, ...rest } = e;
+  const { tokenHash: _omit, importedProjects: _ours, ...rest } = e;
   return { ...rest, createdByName, online: isOnline(e) };
 }
 

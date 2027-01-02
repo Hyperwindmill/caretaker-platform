@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { Bookmark, Bot, FolderKanban, Inbox, KeyRound, ListTodo, Lock, LogOut, Plug, Plus, Search, Server, SquareKanban, User as UserIcon, Users } from 'lucide-react';
+import { Bookmark, Bot, FolderKanban, Inbox, KeyRound, ListTodo, Lock, LogOut, Monitor, Moon, Plug, Plus, Search, Server, SquareKanban, Sun, User as UserIcon, Users } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink } from 'react-router';
 import { api, type User } from '../api';
 import { initials, ROLE_LABELS } from '../format';
+import { givenTheme, savedTheme, setTheme, THEMES, type ThemeChoice } from '../theme';
 import { BoardDialog } from './BoardDialog';
 import { NewProjectDialog } from './NewProjectDialog';
 import { SearchPalette } from './Search';
@@ -11,6 +12,31 @@ import { SearchPalette } from './Search';
 async function signOut() {
   const { logoutUrl } = await api.logout().catch(() => ({ logoutUrl: null as string | null }));
   window.location.href = logoutUrl ?? '/login';
+}
+
+const THEME_ICONS = { light: Sun, dark: Moon, auto: Monitor };
+const THEME_LABELS = { light: 'light', dark: 'dark', auto: 'automatic, like your system' };
+
+/** Goes through the themes, one per press. Not there when caretaker chose it for this frame. */
+function ThemeButton() {
+  const [choice, setChoice] = useState<ThemeChoice>(savedTheme);
+  if (givenTheme()) return null;
+  const next = THEMES[(THEMES.indexOf(choice) + 1) % THEMES.length];
+  const Icon = THEME_ICONS[choice];
+  const label = `Theme: ${THEME_LABELS[choice]}. Press for ${THEME_LABELS[next]}`;
+  return (
+    <button
+      className="btn btn--ghost btn--icon"
+      title={label}
+      aria-label={label}
+      onClick={() => {
+        setTheme(next);
+        setChoice(next);
+      }}
+    >
+      <Icon size={15} />
+    </button>
+  );
 }
 
 export function Layout({ user, children }: { user: User; children: ReactNode }) {
@@ -160,6 +186,7 @@ export function Layout({ user, children }: { user: User; children: ReactNode }) 
               {ROLE_LABELS[user.role]}
             </div>
           </div>
+          <ThemeButton />
           <button className="btn btn--ghost btn--icon" title="Sign out" onClick={signOut}>
             <LogOut size={15} />
           </button>

@@ -26,6 +26,7 @@ import {
   isBoardExecutor,
   isDocumentedRoute,
   PROTOCOL_VERSION,
+  REMOTE_PROJECT_RE,
   type MessageResult,
   type RemoteMessage,
   type TaskStatus,
@@ -36,6 +37,7 @@ import { appendMessage, getTask } from './tasks.js';
 import { notifyFollowers } from './notify.js';
 import { badRequest, conflict, forbidden, notFound, ServiceError } from './errors.js';
 import { managesExecutor } from './executors.js';
+import { importProjects } from './local.js';
 
 export type Executor = typeof executors.$inferSelect;
 
@@ -113,9 +115,15 @@ const pollBody = z.object({
 
 /**
  * Records the results, queues the periodic reads that are due, and answers
- * with every envelope that has no result yet (at-least-once).
+ * with every envelope that has no result yet (at-least-once). With
+ * `importProjects` (local access) the executor's projects get one here.
  */
-export async function poll(db: Db, executor: Executor, raw: unknown): Promise<{ messages: RemoteMessage[] }> {
+export async function poll(
+  db: Db,
+  executor: Executor,
+  raw: unknown,
+  opts: { importProjects?: boolean } = {},
+): Promise<{ messages: RemoteMessage[] }> {
   const body = pollBody.safeParse(raw);
   if (!body.success) throw badRequest(`Invalid poll request: ${z.prettifyError(body.error)}`);
   if (!executor.instanceId || executor.instanceId !== body.data.instanceId) {
@@ -127,7 +135,7 @@ export async function poll(db: Db, executor: Executor, raw: unknown): Promise<{ 
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${executor.id}))`);
     const now = new Date();
     await tx.update(executors).set({ lastSeenAt: now }).where(eq(executors.id, executor.id));
-    for (const result of body.data.results) await recordResult(tx, executor, result);
+    for (const result of body.data.results) await recordResult(tx, executor, result, opts);
     await scheduleSync(tx, executor, now);
     const pending = await tx
       .select()
@@ -267,7 +275,7 @@ const remoteMessage = z.object({
 const STATUSES = new Set(['draft', 'planning', 'active', 'reviewing', 'paused', 'blocked', 'done']);
 const CHECK_STATUSES = new Set(['pending', 'in_progress', 'done', 'skipped']);
 
-async function recordResult(tx: Tx, executor: Executor, result: MessageResult) {
+async function recordResult(tx: Tx, executor: Executor, result: MessageResult, opts: { importProjects?: boolean }) {
   const [env] = await tx
     .select()
     .from(envelopes)
@@ -304,10 +312,9 @@ async function recordResult(tx: Tx, executor: Executor, result: MessageResult) {
   if (env.purpose === 'list-projects') {
     const list = z.array(z.object({ id: z.string(), name: z.string().optional() })).safeParse(result.body);
     if (list.success) {
-      await tx
-        .update(executors)
-        .set({ remoteProjects: list.data.map((p) => ({ id: p.id, name: p.name ?? p.id })) })
-        .where(eq(executors.id, executor.id));
+      const remoteProjects = list.data.map((p) => ({ id: p.id, name: p.name ?? p.id }));
+      await tx.update(executors).set({ remoteProjects }).where(eq(executors.id, executor.id));
+      if (opts.importProjects) await importProjects(tx, executor, remoteProjects);
     }
     return;
   }
@@ -520,8 +527,6 @@ async function mirrorMessage(
 }
 
 // --- Actions from people ------------------------------------------------------------
-
-const REMOTE_PROJECT_RE = /^[a-z0-9][a-z0-9-]*$/;
 
 async function auditProject(tx: Db, actor: Actor, slug: string, action: string, before: unknown, after: unknown) {
   await tx.insert(auditLog).values({

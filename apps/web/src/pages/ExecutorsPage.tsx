@@ -95,8 +95,8 @@ export function ExecutorsPage({ publicUrl, user }: { publicUrl: string; user: Us
                   <div className="muted" style={{ fontSize: 12 }}>
                     {e.revokedAt
                       ? `Revoked ${relativeTime(e.revokedAt)}`
-                      : e.instanceName
-                        ? `${e.instanceName} · ${e.version ?? ''} · last seen ${e.lastSeenAt ? relativeTime(e.lastSeenAt) : 'never'}`
+                      : e.version
+                        ? `${e.instanceName ?? 'caretaker'} · ${e.version} · last seen ${e.lastSeenAt ? relativeTime(e.lastSeenAt) : 'never'}`
                         : 'Waiting for the first connection'}
                   </div>
                   {!e.revokedAt && e.remoteProjects.length > 0 && (
