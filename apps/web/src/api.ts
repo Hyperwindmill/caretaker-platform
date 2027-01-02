@@ -459,6 +459,7 @@ export interface SearchResult {
 export const api = {
   me: () => request<{ user: User; publicUrl: string }>('GET', '/auth/me'),
   login: (email: string, password: string) => request<{ user: User }>('POST', '/auth/login', { email, password }),
+  signInMethod: () => request<{ method: 'oidc' | 'local' }>('GET', '/auth/method'),
   logout: () => request<{ ok: true; logoutUrl: string | null }>('POST', '/auth/logout'),
 
   projects: () => request<{ projects: Project[] }>('GET', '/projects').then((r) => r.projects),

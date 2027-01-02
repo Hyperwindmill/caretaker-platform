@@ -21,6 +21,10 @@ A group gives several people access at once. Administrators create groups. A gro
 
 ![A group with a manager and a member](/screenshots/group.png)
 
+## One person on their own computer
+
+A tracker that caretaker starts for you has no sign-in: caretaker lets you in as its only user and administrator. **Local access is for one person on their own computer.** For a team, [install the tracker](../introduction/getting-started) with [its own sign-in](./sign-in).
+
 ## Enforced by the database
 
 Which workspace and which projects a person can see is checked by Postgres itself, with row-level security on every table that holds team data. Every request runs as a role that cannot read past those rules, so a mistake in a query does not show someone else's tasks.

@@ -4,6 +4,20 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/png" href="/favicon.png" />
+    <script>
+      // Before the page is drawn, so that it never flashes in the other theme. The rest is in src/theme.ts.
+      (() => {
+        let theme = null;
+        try {
+          // Caretaker says it when it opens the tracker in a frame: it holds as long as the frame.
+          const given = new URLSearchParams(location.search).get('theme');
+          if (given === 'light' || given === 'dark') sessionStorage.setItem('theme', given);
+          theme = sessionStorage.getItem('theme') ?? localStorage.getItem('theme');
+        } catch {}
+        if (theme !== 'light' && theme !== 'dark') theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+        document.documentElement.dataset.theme = theme;
+      })();
+    </script>
     <title>Caretaker Platform</title>
   </head>
   <body>

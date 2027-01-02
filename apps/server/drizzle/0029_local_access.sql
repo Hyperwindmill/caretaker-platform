@@ -1,0 +1,1 @@
+ALTER TABLE "executors" ADD COLUMN "imported_projects" jsonb DEFAULT '[]'::jsonb NOT NULL;
