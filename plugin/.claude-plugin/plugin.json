@@ -1,6 +1,6 @@
 {
   "name": "caretaker-platform",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Work on your Caretaker Platform tasks from your agents",
   "license": "MIT",
   "userConfig": {

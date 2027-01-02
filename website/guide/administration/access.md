@@ -23,7 +23,7 @@ A group gives several people access at once. Administrators create groups. A gro
 
 ## One person on their own computer
 
-A tracker that caretaker starts for you has no sign-in: caretaker lets you in as its only user and administrator. **Local access is for one person on their own computer.** For a team, [install the tracker](../introduction/getting-started) with [its own sign-in](./sign-in).
+A tracker that [caretaker creates for you](../connect/plugin#a-tracker-of-your-own-in-docker) has no sign-in: caretaker lets you in as its only user and administrator. **Local access is for one person on their own computer.** For a team, [install the tracker](../introduction/getting-started) with [its own sign-in](./sign-in).
 
 ## Enforced by the database
 
